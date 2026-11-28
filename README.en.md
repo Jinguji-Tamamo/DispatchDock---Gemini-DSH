@@ -1,12 +1,12 @@
-<p align="center"><img src="app/design/icons/app.svg" width="96" alt=""></p>
+<p align="center"><img src="docs/images/app-icon.png" width="96" alt="DispatchDock — Antigravity &amp; DeepSeek Harness"></p>
 
-<h1 align="center">DispatchDock</h1>
+<h1 align="center">DispatchDock — Antigravity &amp; DeepSeek Harness</h1>
 
-<p align="center">Let one agent dispatch work to another, and watch, stop and review it in one place.</p>
+<p align="center">Let Antigravity or DeepSeek Harness Desktop dispatch work to Codex CLI, and watch, stop and review it in one place.</p>
 
 <p align="center"><a href="README.md">中文</a> · English</p>
 
-<p align="center">▶ <a href="https://www.bilibili.com/video/BV1kBHX6CE3d">2.5-minute intro video (Bilibili, in Chinese)</a></p>
+<p align="center">Forked from <a href="https://github.com/LBEILC/DispatchDock">LBEILC/DispatchDock</a> · Adds Antigravity &amp; DeepSeek Harness dispatchers, custom app icon, and GitHub Actions Windows installer builds</p>
 
 ![The Tasks page: task list on the left, the selected task's plan and progress timeline on the right](docs/images/tasks-dark.png)
 
@@ -14,18 +14,18 @@
 
 ## What it is
 
-You talk things through with a model in Claude Code and make the decisions. Execution work that can be clearly specified gets dispatched to Codex CLI to run in the background. DispatchDock covers both sides of that:
+You talk things through with a model in **Antigravity** or **DeepSeek Harness Desktop** and make the decisions. Execution work that can be clearly specified gets dispatched to **Codex CLI** to run in the background. DispatchDock covers both sides of that:
 
 - **Dispatching**: two skills you install into the dispatching agent. They teach it how to hand off work, follow progress, read the report and review the result.
 - **Watching**: a desktop app that shows every dispatched task in one window: live progress, the report, which files changed. You can stop any task.
 
 The two parts work independently. With only the skills installed, progress shows up in a read-only terminal window.
 
-v0.1 supports:
+Supported platforms & agents:
 
 | | |
 |---|---|
-| Dispatchers | Claude Code (including the Code tab in Claude Desktop), Devin |
+| Dispatchers | **Antigravity**, **DeepSeek Harness Desktop / CLI** (plus Claude Code and Devin) |
 | Workers | Codex CLI |
 | OS | Windows 10 / 11, macOS (Apple Silicon) |
 
@@ -33,6 +33,15 @@ v0.1 supports:
 
 - **`codex-dispatch`**: hands a piece of work (a spec file or a plain task description) to Codex, runs it in the background, follows progress, reads the report and reviews the result. It assigns no role by itself.
 - **`dual-role-workflow`**: a way of splitting the work. The model you are talking to acts as the *design lead*: direction, taste, decisions and review. Codex acts as the *engineering lead*: everything that can be clearly specified and objectively verified. The point is to spend the expensive tokens on judgment and hand the volume to Codex.
+
+Each dispatcher gets its own synthesized skill overlay installed into its dedicated skill directory (rather than sharing `~/.agents/skills`, avoiding host-tool instruction conflicts):
+
+| Dispatcher | Skill directory | Auto-detected environment variables |
+|---|---|---|
+| **Antigravity** | `~/.gemini/config/skills/` | `ANTIGRAVITY_AGENT` / `ANTIGRAVITY_CONVERSATION_ID` |
+| **DeepSeek Harness Desktop** | `~/.dsh/skills/` (or `$DSH_HOME/skills/`) | `DSH_SHELL=1` / `DSH_SESSION_ID` |
+| **Claude Code** | `~/.claude/skills/` | `CLAUDECODE=1` / `CLAUDE_CODE_SESSION_ID` |
+| **Devin** | `%APPDATA%\devin\skills\` (macOS: `~/.config/devin/skills/`) | Script path detection |
 
 ## The app
 
@@ -42,9 +51,9 @@ v0.1 supports:
 
 - **Tasks**: running tasks stay on top with their latest step and elapsed time. The detail view shows the plan, a progress timeline (expand any command to see its output), the report, changed files and dispatch parameters. You get a system notification when a task ends.
   Search by task title, record name or project path. Space-separated terms must all match and can be combined with project and status filters. Press Esc in the search field to clear it.
-- **Connections**: detects which dispatchers are installed, and installs or updates the skills in one click. It backs up first and can roll back. Skills you have modified yourself are never replaced unless you say so.
+- **Connections**: detects which dispatchers are installed (Antigravity, DeepSeek Harness, Claude Code, Devin), and installs or updates the skills in one click. It backs up first and can roll back. Skills you have modified yourself are never replaced unless you say so.
 - **Settings**: default model, reasoning effort, service tier and sandbox for dispatched work. Leave them unset to follow Codex's own config.
-- **Managed mode**: when on, DispatchDock starts the dispatched tasks itself. Closing the Claude Code or Devin session, or even closing DispatchDock, does not stop them.
+- **Managed mode**: when on, DispatchDock starts the dispatched tasks itself. Closing the dispatcher session, or even closing DispatchDock, does not stop them.
 
 ![Settings page with managed mode on](docs/images/settings-dark.png)
 
@@ -57,18 +66,22 @@ You need:
 
 ### Option 1: the app (recommended)
 
-1. Download the installer from [Releases](https://github.com/LBEILC/DispatchDock/releases): on Windows, run the `.exe`; on macOS, open the `.dmg` and drag DispatchDock into Applications.
-2. The Windows installer is not code-signed, so Windows may show "Windows protected your PC": click "More info", then "Run anyway". The macOS package is signed and notarized by Apple and opens normally. If a Release says it is unsigned, macOS blocks the first launch: go to System Settings → Privacy & Security and click "Open Anyway" at the bottom.
+1. Download the Windows installer (`DispatchDock-Setup-*-x64.exe`) from [Actions → Build Windows installer](https://github.com/Jinguji-Tamamo/DispatchDock---Gemini-DSH/actions/workflows/build-windows.yml) (`DispatchDock-win-x64` artifact) or [Releases](https://github.com/Jinguji-Tamamo/DispatchDock---Gemini-DSH/releases).
+2. The Windows installer is not code-signed, so Windows may show "Windows protected your PC": click "More info", then "Run anyway".
 3. On first launch a short setup detects your dispatchers and Codex, installs the skills and sets defaults. Every step can be skipped and changed later on the Connections and Settings pages.
 
 ### Option 2: skills only
 
-1. Download `dispatchdock-skills-<version>.zip` from Releases and unzip it.
-2. In the unzipped folder run:
+1. Download `dispatchdock-skills-<version>.zip` from Actions artifacts or Releases and unzip it (or clone this repo).
+2. Run:
    ```bash
    node installer/install.mjs
    ```
-   It detects Claude Code and Devin, installs the skills into their skill folders and offers to set defaults. Existing skills are backed up first.
+   It detects Antigravity, DeepSeek Harness, Claude Code, and Devin, installs the tailored skills into their respective folders, and offers to set defaults. You can also target a single dispatcher:
+   ```bash
+   node installer/install.mjs --host antigravity
+   node installer/install.mjs --host deepseek-harness
+   ```
 3. To undo the last install or update:
    ```bash
    node installer/install.mjs --rollback
@@ -76,18 +89,16 @@ You need:
 
 ## Usage
 
-Open Claude Code in your project folder (a git repository), or start a session on that folder in the Code tab of the Claude desktop app, then just ask, for example:
+After installing the skills, start a **new session** in **Antigravity** or **DeepSeek Harness Desktop** inside your project folder (a git repository), then ask directly, for example:
 
 - "Hand `docs/specs/012-inventory-drag.md` to Codex"
 - "Have codex add a remember-me option to the login page"
 
-The skills only work in Claude Code; the regular chat in the desktop app can't see them. Start a new session after installing; if typing `/` lists `codex-dispatch`, they are installed.
+Host-specific notes:
+- **Antigravity**: launches in the background via `run_command` and wakes automatically when finished. If Terminal Sandbox prevents writing to `%APPDATA%\codex-dispatch` or spawning `codex`, enable Managed mode in DispatchDock or allow the command outside the sandbox.
+- **DeepSeek Harness Desktop**: launches via `bash` (`run_in_background: true`) and waits with `job_output`. Sending a chat message interrupts the wait cleanly without stopping the background task.
 
-The model dispatches it in the background with `codex-dispatch` and tells you the record name and where to watch progress. When Codex is done, the model reads the report, checks the commit, runs the checks and tells you the result in plain words.
-
-If the app cannot find Codex (for example, when it is installed in an unusual location), select it on the Connections page.
-
-For an ongoing "design lead + Codex executes" collaboration, ask it to set up `dual-role-workflow` in your project. It creates `AGENTS.md`, role documents and a spec folder.
+The model reads the report, checks the commit, and summarizes the results when Codex finishes. For an ongoing "design lead + Codex executes" collaboration, ask it to set up `dual-role-workflow` in your project.
 
 ### Defaults
 
@@ -106,36 +117,26 @@ The skills and the app never talk over the network. They share a few local files
 - Each task's records live in the repo's `.codex-runs/`: the report, a short progress log, structured events, and raw output.
 - The list of all tasks is in `%APPDATA%\codex-dispatch\runs.jsonl` on Windows, or `~/.config/codex-dispatch/runs.jsonl` on macOS (following `XDG_CONFIG_HOME` when set).
 
-The format is specified in [`docs/protocol.md`](docs/protocol.md) (Chinese). Other tools can read the same files, and new workers can be added through an adapter; see [`skills/codex-dispatch/adapters/README.md`](skills/codex-dispatch/adapters/README.md).
+The format is specified in [`docs/protocol.md`](docs/protocol.md). New workers can be added through an adapter; see [`skills/codex-dispatch/adapters/README.md`](skills/codex-dispatch/adapters/README.md).
 
 ## Privacy
 
 Everything stays on your machine. DispatchDock itself makes no network requests and collects no data; only Codex goes online.
 
-## Development
+## Development & Building
 
 ```bash
 npm install
-npm run fonts      # fetch the MiSans font from its official page (not checked in)
-npm run demo       # start with demo data, never touches your real tasks
-npm run verify     # tests and type checks
-npm run verify:task-list # synthetic task-list checks, screenshots and performance samples
-npm run verify:settings  # wizard and settings layout checks with synthetic long model names
-npm run dist       # build the installer
+npm run fonts                 # fetch the MiSans font from its official page (not checked in)
+npm run demo                  # start with demo data, never touches your real tasks
+npm run verify                # tests and type checks
+npm run dist -- --win --x64   # build the Windows x64 installer (.exe)
+npm run pack:skills           # pack the standalone skills archive (.zip)
 ```
 
-Build macOS packages on a Mac with Command Line Tools. The default output is an Apple Silicon DMG and ZIP.
+Pushing to `main` or triggering the **Build Windows installer** workflow in GitHub Actions automatically verifies tests and builds `DispatchDock-Setup-*-x64.exe` and `dispatchdock-skills-*.zip`.
 
-```bash
-npm run dist -- --mac --arm64 --ad-hoc   # local ad-hoc signing, no notarization
-node tools/verify-macos-signing.mjs     # verify signatures; skip notarization when unconfigured
-npm run verify:packaged                # test the packaged app with isolated data
-```
+## Upstream & License
 
-Add `--dir` for an unpacked app. `dist --mac` delegates to `tools/package-macos.mjs` and falls back to ad-hoc signing without a certificate. The release workflow reads six Secrets for Developer ID signing and notarization, then attaches verified DMG and ZIP files to the published Release. Manual workflow runs only save artifacts. Local build commands do not publish.
-
-This project was itself built with `dual-role-workflow`. The split is described in [`AGENTS.md`](AGENTS.md) and [`docs/roles/`](docs/roles/), the UI rules in [`docs/design.md`](docs/design.md), and the mockups live in [`app/design/`](app/design/).
-
-## License
-
-[MIT](LICENSE). Notices for the MiSans font and the Remix Icon set are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+- Upstream project: [LBEILC/DispatchDock](https://github.com/LBEILC/DispatchDock) ([intro video on Bilibili](https://www.bilibili.com/video/BV1kBHX6CE3d))
+- License: [MIT](LICENSE). Notices for the MiSans font and the Remix Icon set are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

@@ -4,7 +4,7 @@
   "version": "0.1.10",
   "license": "MIT",
   "description": "Let one agent dispatch work to another, and watch, stop and review it in one place.",
-  "repository": "https://github.com/LBEILC/DispatchDock",
+  "repository": "https://github.com/Jinguji-Tamamo/DispatchDock---Gemini-DSH",
   "type": "module",
   "scripts": {
     "verify": "tsc --noEmit && node tools/verify-monitor.mjs && node --test",
