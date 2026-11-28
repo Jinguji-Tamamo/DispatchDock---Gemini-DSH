@@ -73,33 +73,35 @@ test('应用偏好独立保存，引导跳过不创建配置、完成创建默�
 });
 test('连接状态、按钮组合、引导默认选择与宿主隔离',async t=>{
   const {home,env,service}=await fixture(t);
-  let data=await service.run('detect');const cc=data.hosts[0],devin=data.hosts[1];
+  const byHost=(data,host)=>data.hosts.find(h=>h.host===host);
+  let data=await service.run('detect');const cc=byHost(data,'claude-code'),devin=byHost(data,'devin');
   assert.deepEqual(cc.skills.map(s=>s.state),['latest','latest']);assert.ok(cc.actions.includes('reinstall'));assert.ok(cc.actions.includes('rollback'));
   assert.ok(devin.actions.includes('install'));assert.equal(devin.skills[1].checked,true);assert.equal(cc.skills[0].checked,false);
   assert.ok(cc.root.startsWith('~'));assert.equal(data.codex.login,'in');
   const marker=path.join(env.CLAUDE_CONFIG_DIR,'skills','codex-dispatch','.dispatchdock.json');
   const original=await readFile(marker,'utf8');await rm(marker);
-  data=await service.run('detect');assert.equal(data.hosts[0].skills[0].state,'custom');assert.equal(data.hosts[0].skills[0].checked,false);
+  data=await service.run('detect');assert.equal(byHost(data,'claude-code').skills[0].state,'custom');assert.equal(byHost(data,'claude-code').skills[0].checked,false);
   await service.run('install',{host:'claude-code',operation:'update'});await assert.rejects(readFile(marker));
   await service.run('install',{host:'claude-code',operation:'replace',skills:['codex-dispatch']});
-  assert.equal((await service.run('detect')).hosts[0].skills[0].state,'latest');
+  assert.equal(byHost(await service.run('detect'),'claude-code').skills[0].state,'latest');
   await service.run('install',{host:'claude-code',operation:'rollback'});await assert.rejects(readFile(marker));
-  assert.equal((await service.run('detect')).hosts[1].skills[1].state,'missing');
+  assert.equal(byHost(await service.run('detect'),'devin').skills[1].state,'missing');
   await writeFile(marker,JSON.stringify({...JSON.parse(original),version:'0.0.1'}));
-  assert.equal((await service.run('detect')).hosts[0].skills[0].state,'update');
-  await service.run('install',{host:'claude-code',operation:'update'});assert.equal((await service.run('detect')).hosts[0].skills[0].state,'latest');
+  assert.equal(byHost(await service.run('detect'),'claude-code').skills[0].state,'update');
+  await service.run('install',{host:'claude-code',operation:'update'});assert.equal(byHost(await service.run('detect'),'claude-code').skills[0].state,'latest');
   await assert.rejects(service.run('install',{host:'unknown',operation:'install'}));
   await assert.rejects(service.run('save',{key:'managed',value:'true'}));
   assert.equal((await service.run('settings')).exists,false);
 });
 test('宿主卡片找到该宿主最近备份，分批安装可各自撤销和重做',async t=>{
   const {service}=await fixture(t);
+  const byHost=(data,host)=>data.hosts.find(h=>h.host===host);
   await service.run('install',{host:'claude-code',operation:'rollback'});
-  let data=await service.run('detect');assert.deepEqual(data.hosts[0].skills.map(s=>s.state),['missing','missing']);assert.equal(data.hosts[1].skills[0].state,'latest');
+  let data=await service.run('detect');assert.deepEqual(byHost(data,'claude-code').skills.map(s=>s.state),['missing','missing']);assert.equal(byHost(data,'devin').skills[0].state,'latest');
   await service.run('install',{host:'devin',operation:'rollback'});
-  data=await service.run('detect');assert.deepEqual(data.hosts[1].skills.map(s=>s.state),['missing','missing']);
+  data=await service.run('detect');assert.deepEqual(byHost(data,'devin').skills.map(s=>s.state),['missing','missing']);
   await service.run('install',{host:'claude-code',operation:'rollback'});
-  data=await service.run('detect');assert.deepEqual(data.hosts[0].skills.map(s=>s.state),['latest','latest']);assert.equal(data.hosts[1].skills[0].state,'missing');
+  data=await service.run('detect');assert.deepEqual(byHost(data,'claude-code').skills.map(s=>s.state),['latest','latest']);assert.equal(byHost(data,'devin').skills[0].state,'missing');
 });
 test('按钮组合覆盖混合状态，未知或手装版本受保护',()=>{
   assert.equal(skillState({state:'foreign'},'0.1.0'),'custom');assert.equal(skillState({state:'modified'},'0.1.0'),'custom');

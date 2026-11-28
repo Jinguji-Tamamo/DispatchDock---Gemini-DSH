@@ -6,7 +6,7 @@ import { homeDirectory, userDirectory } from '../../skills/codex-dispatch/lib/co
 import { composeSkill } from './compose.mjs';
 
 export const skills = ['codex-dispatch', 'dual-role-workflow'];
-export const hosts = ['claude-code', 'devin'];
+export const hosts = ['antigravity', 'deepseek-harness', 'claude-code', 'devin'];
 export const project = fileURLToPath(new URL('../../', import.meta.url));
 export const version = JSON.parse(fs.readFileSync(join(project, 'package.json'), 'utf8')).version;
 const marker = '.dispatchdock.json';
@@ -15,12 +15,20 @@ const exists = file => { try { fs.lstatSync(file); return true; } catch (e) { if
 const directory = file => !!file && exists(file) && fs.statSync(file).isDirectory();
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
-export function detectHosts({ env = process.env, platform = process.platform, claudeDir, devinDir } = {}) {
+export function detectHosts({ env = process.env, platform = process.platform, antigravityDir, dshDir, claudeDir, devinDir } = {}) {
   const user = userDirectory(env, platform);
+  const agyConfig = env.ANTIGRAVITY_CONFIG_DIR || join(user, '.gemini', 'config');
+  const agyApp = env.ANTIGRAVITY_APP_DATA_DIR || join(user, '.gemini', 'antigravity');
+  const dshHome = env.DSH_HOME || join(user, '.dsh');
+  const dshDesktop = platform === 'win32'
+    ? (env.APPDATA && join(env.APPDATA, 'dsh-desktop'))
+    : platform === 'darwin' ? join(user, 'Library', 'Application Support', 'dsh-desktop') : join(user, '.local', 'share', 'dsh-desktop');
   const claude = env.CLAUDE_CONFIG_DIR || join(user, '.claude');
   // 官方技能文档指定 Unix 的全局位置为 ~/.config/devin/skills。
   const devin = platform === 'win32' ? (env.APPDATA && join(env.APPDATA, 'devin')) : join(user, '.config', 'devin');
   return [
+    { host: 'antigravity', root: resolve(antigravityDir || join(agyConfig, 'skills')), detected: directory(antigravityDir || agyConfig) || directory(agyApp), supported: true },
+    { host: 'deepseek-harness', root: resolve(dshDir || join(dshHome, 'skills')), detected: directory(dshDir || dshHome) || directory(dshDesktop), supported: true },
     { host: 'claude-code', root: resolve(claudeDir || join(claude, 'skills')), detected: directory(claudeDir || claude), supported: true },
     { host: 'devin', root: devinDir ? resolve(devinDir) : devin ? resolve(devin, 'skills') : null, detected: directory(devinDir || devin), supported: !!(devinDir || devin) },
   ];

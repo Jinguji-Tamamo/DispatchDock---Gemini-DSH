@@ -32,7 +32,7 @@ function setup(t) {
   const fake = path.join(base, '假 agent.mjs');
   fs.copyFileSync(fixture('fake-agent.txt'), fake);
   const env = { ...process.env };
-  for (const k of Object.keys(env)) if (/^CODEX_|^CLAUDECODE$|^CLAUDE_CODE_SESSION_ID$|^FAKE_/.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^CODEX_|^CLAUDECODE$|^CLAUDE_CODE_SESSION_ID$|^ANTIGRAVITY_|^DSH_|^FAKE_/.test(k)) delete env[k];
   Object.assign(env, { USERPROFILE: base, HOME: base, APPDATA: base, CLAUDE_CONFIG_DIR: path.join(base, 'claude'), CODEX_HOME: path.join(base, 'codex'), XDG_CONFIG_HOME: base, CODEX_DISPATCH_HOME: home, CODEX_NO_WATCH: '1', CODEX_DISPATCH_TEST_AGENT: fake,
     FAKE_ECHO: path.join(base, 'argv.json'), FAKE_FIXTURES: JSON.stringify(samples) });
   for (const key of ['USERPROFILE', 'HOME', 'APPDATA', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'CODEX_DISPATCH_HOME']) {
@@ -181,6 +181,10 @@ test('显式 host 优先，Claude 自动识别优先于 Devin 路径，会话不
   assert.deepEqual(dispatcher('devin', env, '/skills/codex'), { host: 'devin', session: null });
   assert.deepEqual(dispatcher(undefined, env, '/devin/skills/codex'), { host: 'claude-code', session: 'fake-session' });
   assert.deepEqual(dispatcher(undefined, {}, '/Devin/skills/codex'), { host: 'devin', session: null });
+  assert.deepEqual(dispatcher(undefined, { ANTIGRAVITY_AGENT: '1', ANTIGRAVITY_CONVERSATION_ID: 'agy-1' }, '/skills/codex'), { host: 'antigravity', session: 'agy-1' });
+  assert.deepEqual(dispatcher(undefined, { DSH_SHELL: '1', DSH_SESSION_ID: 'dsh-1' }, '/skills/codex'), { host: 'deepseek-harness', session: 'dsh-1' });
+  assert.deepEqual(dispatcher(undefined, {}, '/user/.gemini/config/skills/codex'), { host: 'antigravity', session: null });
+  assert.deepEqual(dispatcher(undefined, {}, '/user/.dsh/skills/codex'), { host: 'deepseek-harness', session: null });
   assert.deepEqual(dispatcher(undefined, {}, '/skills/codex'), { host: 'unknown', session: null });
   assert.equal(s.invoke([], { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'fake-session' }).status, 0);
   assert.equal(jsonl(path.join(s.home, 'runs.jsonl'))[0].dispatcher.host, 'claude-code');

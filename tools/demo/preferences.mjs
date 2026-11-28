@@ -7,7 +7,7 @@ export async function preferenceFixture(home, { install = true } = {}) {
   const env = { ...process.env, CODEX_DISPATCH_HOME: home, USERPROFILE: user, HOME: user, APPDATA: appdata,
     CLAUDE_CONFIG_DIR: path.join(user,'.claude'), CODEX_HOME: path.join(user,'.codex'), XDG_CONFIG_HOME: path.join(user,'.config'),
     CODEX_DISPATCH_TEST_AGENT: path.join(home,'fake-codex.cjs') };
-  for(const key of ['CODEX_MODEL','CODEX_EFFORT','CODEX_TIER','CODEX_SANDBOX','CODEX_NO_WATCH']) delete env[key];
+  for(const key of Object.keys(env)) if(/^(CODEX_MODEL|CODEX_EFFORT|CODEX_TIER|CODEX_SANDBOX|CODEX_NO_WATCH|ANTIGRAVITY_|DSH_)/.test(key)) delete env[key];
   // 所有检测与安装都在同一个隔离目录，绝不回落到真实 PATH 或宿主。
   env.CODEX_TIER='priority';
   for(const dir of [env.CLAUDE_CONFIG_DIR,env.CODEX_HOME,path.join(appdata,'devin'),path.join(user,'.config','devin')]) await mkdir(dir,{recursive:true});

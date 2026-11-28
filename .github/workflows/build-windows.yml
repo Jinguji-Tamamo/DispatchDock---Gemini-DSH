@@ -1,0 +1,46 @@
+name: Build Windows installer
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run verify
+      - uses: actions/cache/restore@v5
+        id: misans-cache
+        with:
+          path: build/fonts/MiSansVF.ttf
+          enableCrossOsArchive: true
+          key: dispatchdock-misans-v4.003-5daf8d5447bfd423cfdec94a0e07c53b205892223ccc6ea21b7b8a37248b44d9
+      - if: steps.misans-cache.outputs.cache-hit != 'true'
+        run: npm run fonts
+      - run: node --input-type=module -e "import { checkFont } from './tools/fonts.mjs'; await checkFont();"
+      - uses: actions/cache/save@v5
+        if: steps.misans-cache.outputs.cache-hit != 'true'
+        with:
+          path: build/fonts/MiSansVF.ttf
+          enableCrossOsArchive: true
+          key: dispatchdock-misans-v4.003-5daf8d5447bfd423cfdec94a0e07c53b205892223ccc6ea21b7b8a37248b44d9
+      - name: Build Windows installer (.exe)
+        run: npm run dist -- --win --x64
+      - name: Pack skills archive
+        run: npm run pack:skills
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DispatchDock-win-x64
+          path: |
+            release/DispatchDock-Setup-*-x64.exe
+            release/dispatchdock-skills-*.zip
+          if-no-files-found: error

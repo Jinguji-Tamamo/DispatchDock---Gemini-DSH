@@ -17,7 +17,7 @@ const snapshot = root => [...readTree(root)].map(([name, item]) => [name, item?.
 function setup(t) {
   const base = fs.mkdtempSync(join(tmpdir(), '安装 测试 '));
   const env = { ...process.env };
-  for (const key of Object.keys(env)) if (/^CODEX_|^CLAUDE|^FAKE_/.test(key)) delete env[key];
+  for (const key of Object.keys(env)) if (/^CODEX_|^CLAUDE|^ANTIGRAVITY_|^DSH_|^FAKE_/.test(key)) delete env[key];
   Object.assign(env, { USERPROFILE: join(base, '用户'), HOME: join(base, '用户'), APPDATA: join(base, '应用 数据'),
     CLAUDE_CONFIG_DIR: join(base, 'Claude 配置'), CODEX_HOME: join(base, 'Codex 配置'), CODEX_DISPATCH_HOME: join(base, '派发 配置'), XDG_CONFIG_HOME: join(base, 'XDG 配置') });
   for (const key of ['USERPROFILE', 'HOME', 'APPDATA', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'CODEX_DISPATCH_HOME', 'XDG_CONFIG_HOME']) {
@@ -597,8 +597,8 @@ test('macOS npm 的 codex 符号链接使用当前 Node，不依赖 PATH 中的 
 
 test('宿主路径注入、显式指定未安装宿主、仅装工作流提示依赖、最小 TOML 解析', async t => {
   const s = setup(t);
-  assert.equal(detectHosts(s.options)[0].root, join(s.env.CLAUDE_CONFIG_DIR, 'skills'));
-  assert.equal(detectHosts({ env: s.env, platform: 'linux' })[1].root, join(s.env.HOME, '.config/devin/skills'));
+  assert.equal(detectHosts(s.options).find(h => h.host === 'claude-code').root, join(s.env.CLAUDE_CONFIG_DIR, 'skills'));
+  assert.equal(detectHosts({ env: s.env, platform: 'linux' }).find(h => h.host === 'devin').root, join(s.env.HOME, '.config/devin/skills'));
   const absent = { ...s.options, claudeDir: join(s.base, '没有 Claude'), devinDir: join(s.base, '没有 Devin') };
   assert.equal(createPlan(absent).items.length, 0);
   assert.equal(createPlan({ ...absent, host: 'claude-code' }).items.length, 2);
@@ -611,10 +611,10 @@ test('宿主路径注入、显式指定未安装宿主、仅装工作流提示�
 test('macOS 宿主目录检测、隔离安装、派发及回退', t => {
   const s = setup(t), options = { env: s.env, platform: 'darwin' };
   fs.mkdirSync(join(s.env.HOME, '.config/devin'), { recursive: true });
-  const hosts = detectHosts(options);
-  assert.equal(hosts[0].root, join(s.env.CLAUDE_CONFIG_DIR, 'skills'));
-  assert.equal(hosts[1].root, join(s.env.HOME, '.config/devin/skills'));
-  assert.deepEqual(hosts.map(h => h.detected), [true, true]);
+  const hosts = detectHosts(options).filter(h => h.detected);
+  assert.equal(hosts.find(h => h.host === 'claude-code').root, join(s.env.CLAUDE_CONFIG_DIR, 'skills'));
+  assert.equal(hosts.find(h => h.host === 'devin').root, join(s.env.HOME, '.config/devin/skills'));
+  assert.deepEqual(hosts.map(h => h.host), ['claude-code', 'devin']);
   const result = executePlan(createPlan(options), options);
   assert.equal(result.changed.length, 4);
   for (const h of hosts) {
@@ -666,4 +666,41 @@ test('限定回退仅恢复指定项；损坏的备份拒绝写入；无宿主�
   const s2 = setup(t); let asked = false;
   await runInstaller(['--claude-dir', join(s2.base, '不存在1'), '--devin-dir', join(s2.base, '不存在2')], { ...s2.options, interactive: true, ask: () => { asked = true; return ''; }, output() {} });
   assert.equal(asked, false); assert.equal(readConfig(s2.home).exists, false);
+});
+
+test('Antigravity 与 DeepSeek Harness 检测、技能合成、安装、派发和回退', t => {
+  const s = setup(t);
+  fs.mkdirSync(join(s.env.HOME, '.gemini', 'antigravity'), { recursive: true });
+  fs.mkdirSync(join(s.env.HOME, '.dsh'), { recursive: true });
+  const detected = detectHosts(s.options);
+  const agy = detected.find(h => h.host === 'antigravity');
+  const dsh = detected.find(h => h.host === 'deepseek-harness');
+  assert.equal(agy.detected, true);
+  assert.equal(agy.root, join(s.env.HOME, '.gemini', 'config', 'skills'));
+  assert.equal(dsh.detected, true);
+  assert.equal(dsh.root, join(s.env.HOME, '.dsh', 'skills'));
+  for (const host of ['antigravity', 'deepseek-harness']) {
+    const result = executePlan(createPlan({ ...s.options, host }), s.options);
+    assert.equal(result.changed.length, 2);
+    const dispatchSkill = fs.readFileSync(join(s.target(host, 'codex-dispatch'), 'SKILL.md'), 'utf8');
+    assert.doesNotMatch(dispatchSkill, /<!--\s*\/?host:/);
+    assert.match(dispatchSkill, new RegExp(`--host ${host}`));
+    assert.equal(installationStatus(s.target(host, 'codex-dispatch'), host, 'codex-dispatch').state, 'owned');
+  }
+  const fake = join(s.base, '假 agent.mjs'); fs.copyFileSync(join(project, 'tests/fixtures/fake-agent.txt'), fake);
+  Object.assign(s.env, { CODEX_DISPATCH_TEST_AGENT: fake, CODEX_NO_WATCH: '1', FAKE_FIXTURES: JSON.stringify([join(project, 'tests/fixtures/codex-sample.jsonl')]), FAKE_ECHO: join(s.base, '参数.json') });
+  for (const [host, extraEnv, expectedSession] of [
+    ['antigravity', { ANTIGRAVITY_AGENT: '1', ANTIGRAVITY_CONVERSATION_ID: 'agy-conv-1' }, 'agy-conv-1'],
+    ['deepseek-harness', { DSH_SHELL: '1', DSH_SESSION_ID: 'dsh-sess-1' }, 'dsh-sess-1'],
+  ]) {
+    const res = spawnSync(process.execPath, [join(s.target(host), 'codex-task.mjs'), '测试任务', '--name', host], {
+      cwd: s.base, env: { ...s.env, ...extraEnv }, encoding: 'utf8', windowsHide: true, shell: false, timeout: 15000,
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const start = fs.readFileSync(join(s.home, 'runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).filter(r => r.event === 'start').at(-1);
+    assert.deepEqual(start.dispatcher, { host, session: expectedSession });
+  }
+  rollback({ ...s.options, host: 'antigravity' });
+  assert.equal(fs.existsSync(s.target('antigravity')), false);
+  assert.equal(fs.existsSync(s.target('deepseek-harness')), true);
 });

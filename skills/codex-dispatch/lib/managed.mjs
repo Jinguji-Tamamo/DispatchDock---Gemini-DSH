@@ -37,7 +37,7 @@ export function validRequest(r) {
     && object(r.args) && typeof r.args.task === 'string' && !!r.args.task && typeof r.args.extra === 'string' && nullable(r.args.role) && nullable(r.args.spec)
     && object(r.settings) && ['model','effort','tier','path'].every(k => nullable(r.settings[k])) && typeof r.settings.sandbox === 'string'
     && (r.settings.path === null || isAbsolute(r.settings.path))
-    && object(r.dispatcher) && ['claude-code','devin','unknown'].includes(r.dispatcher.host) && nullable(r.dispatcher.session)
+    && object(r.dispatcher) && ['antigravity','deepseek-harness','claude-code','devin','unknown'].includes(r.dispatcher.host) && nullable(r.dispatcher.session)
     && object(r.env) && Object.entries(r.env).every(([key,value]) => environmentKeys.includes(key) && typeof value === 'string' && !value.includes('\0'));
 }
 export function existingPaths(root, name) {
