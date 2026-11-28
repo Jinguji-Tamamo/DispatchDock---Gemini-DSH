@@ -2,6 +2,7 @@ name: Build Windows installer
 on:
   push:
     branches: [main]
+    tags: ['v*']
   release:
     types: [published]
   workflow_dispatch:
@@ -44,3 +45,36 @@ jobs:
             release/DispatchDock-Setup-*-x64.exe
             release/dispatchdock-skills-*.zip
           if-no-files-found: error
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: DispatchDock-win-x64
+          path: release
+      - name: Publish Windows installer and skills archive to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(release/DispatchDock-Setup-*-x64.exe release/dispatchdock-skills-*.zip)
+          if [ "${#files[@]}" -lt 2 ]; then
+            echo "Expected both Windows .exe installer and skills .zip archive." >&2
+            ls -la release
+            exit 1
+          fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${files[@]}" \
+              --title "DispatchDock $RELEASE_TAG (Antigravity & DeepSeek Harness)" \
+              --notes "Windows x64 安装包（\`.exe\`）与独立技能包（\`.zip\`）：支持从 Antigravity、DeepSeek Harness Desktop（及 Claude Code / Devin）向 Codex CLI 派发任务，包含自定义应用图标。"
+          fi
