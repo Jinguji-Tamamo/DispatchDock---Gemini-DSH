@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 export const sizes = [16,20,24,32,40,48,64,128,256];
@@ -34,13 +34,33 @@ export async function generateIcons() {
   await app.whenReady();
   const win = new BrowserWindow({ show: false, transparent: true, frame: false, webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false } });
   try {
-    const svg = await readFile('app/design/icons/app.svg', 'utf8'), images = [];
+    const customPath = 'app/design/icons/app-icon.jpg';
+    const hasCustom = await access(customPath).then(() => true, () => false);
+    const customUrl = hasCustom ? 'data:image/jpeg;base64,' + (await readFile(customPath)).toString('base64') : null;
+    const svg = hasCustom ? '' : await readFile('app/design/icons/app.svg', 'utf8');
+    const images = [];
     await mkdir('build/icons', { recursive: true });
     await win.loadURL('data:text/html,<html><body></body></html>');
     for (const size of [...new Set([...sizes, ...macSizes])]) {
-      const source = size <= 20 ? svg.replace('stroke-width="2.2"', 'stroke-width="2.6"') : svg;
-      const url = 'data:image/svg+xml;base64,' + Buffer.from(source).toString('base64');
-      const encoded = await win.webContents.executeJavaScript(`(async()=>{const img=new Image();img.src=${JSON.stringify(url)};await img.decode();const canvas=document.createElement('canvas');canvas.width=canvas.height=${size};canvas.getContext('2d').drawImage(img,0,0,${size},${size});return canvas.toDataURL('image/png').split(',')[1];})()`);
+      const url = customUrl ?? ('data:image/svg+xml;base64,' + Buffer.from(size <= 20 ? svg.replace('stroke-width="2.2"', 'stroke-width="2.6"') : svg).toString('base64'));
+      const encoded = await win.webContents.executeJavaScript(`(async()=>{
+        const img=new Image();img.src=${JSON.stringify(url)};await img.decode();
+        const canvas=document.createElement('canvas');canvas.width=canvas.height=${size};
+        const ctx=canvas.getContext('2d');
+        ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+        if(${JSON.stringify(hasCustom)}){
+          const r=${size}*0.225;
+          ctx.beginPath();
+          ctx.moveTo(r,0);ctx.arcTo(${size},0,${size},${size},r);ctx.arcTo(${size},${size},0,${size},r);ctx.arcTo(0,${size},0,0,r);ctx.arcTo(0,0,${size},0,r);ctx.closePath();
+          ctx.clip();
+          const side=Math.min(img.naturalWidth,img.naturalHeight);
+          const sx=(img.naturalWidth-side)/2,sy=(img.naturalHeight-side)/2;
+          ctx.drawImage(img,sx,sy,side,side,0,0,${size},${size});
+        } else {
+          ctx.drawImage(img,0,0,${size},${size});
+        }
+        return canvas.toDataURL('image/png').split(',')[1];
+      })()`);
       const png = Buffer.from(encoded,'base64'); images.push({size,png});
       await writeFile(`build/icons/app-${size}.png`,png);
     }

@@ -2,7 +2,7 @@ import { c, p } from '../shared/copy';
 import { esc } from '../shared/markdown';
 import type { Connections, Settings } from '../shared/types';
 import { icon, menu, confirmAction } from './ui';
-import brand from '../../design/icons/mark.svg';
+const brand = '<img class="brand-icon" src="./icons/app-128.png" alt="" aria-hidden="true">';
 
 const hostNames: Record<string, string> = { antigravity: 'Antigravity', 'deepseek-harness': 'DeepSeek Harness', 'claude-code': 'Claude Code', devin: 'Devin' };
 const hostIcons: Record<string, string> = { antigravity: 'computer-line', 'deepseek-harness': 'terminal-box-line', 'claude-code': 'terminal-line', devin: 'robot-2-line' };
