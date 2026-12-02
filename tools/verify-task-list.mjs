@@ -39,12 +39,19 @@ try {
             subscribe: callback => { window.acceptSnapshot = callback; return () => {}; },
             snapshot: async () => structuredClone(fixture),
             events: async () => ({events:[],cursor:{source:'',start:0,end:0},reset:false}),
-            detail: async () => ({report:''}), action: async () => {}, import: async () => {}
+            detail: async () => ({report:''}), action: async () => {}, import: async () => {},
+            deleteTasks: async ids => { window.requestedDeletion = ids; return false; }
         };
     `);
     await evaluate(await readFile(baseline || path.join(out, 'renderer.js'), 'utf8'));
     await check('渲染全部合成任务且不把标题当 HTML', `document.querySelectorAll('.trow').length === 8 && !document.querySelector('.trow img')`);
     if (!baseline) {
+        await evaluate(`document.querySelector('[data-batch]').click(); document.querySelector('[data-check-all]').click();`);
+        await check('全选仅包含已结束任务', `document.querySelector('[data-task="sample-0"]').disabled && document.querySelectorAll('.trow[aria-pressed=true]').length===7`);
+        await evaluate(`document.querySelector('[data-delete-selected]').click();`);
+        await check('批量删除传入勾选的任务，取消后保留选择', `requestedDeletion.length===7 && !requestedDeletion.includes('sample-0') && document.querySelectorAll('.trow[aria-pressed=true]').length===7`);
+        await evaluate(`document.querySelector('[data-batch]').click(); document.querySelector('[data-task="sample-1"]').click(); document.querySelector('[data-more]').click(); [...document.querySelectorAll('.ctx button')].find(b=>b.textContent==='删除任务').click();`);
+        await check('详情菜单删除当前任务', `requestedDeletion.length===1 && requestedDeletion[0]==='sample-1'`);
         await evaluate(`window.search = value => { const input=document.querySelector('[data-task-search]'); input.value=value; input.dispatchEvent(new Event('input',{bubbles:true})); }; search('登录');`);
         await check('中文标题搜索', `document.querySelectorAll('.trow').length===1 && document.querySelector('.trow').dataset.task==='sample-0'`);
         await evaluate(`document.querySelector('.trow').click(); const input=document.querySelector('[data-task-search]'); input.focus(); input.setSelectionRange(1,2); window.searchInput=input; window.selectedRow=document.querySelector('.trow'); push(fixture.tasks.map((t,i)=>i===0?{...t,last:'新的进展'}:t));`);

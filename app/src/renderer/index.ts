@@ -20,6 +20,17 @@ const clock = (n: number) => timeFormat.format(n);
 const elapsed = (t: Task) => { const seconds = Math.max(0, Math.floor((Date.now() - t.started) / 1000)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`; };
 let state: Snapshot = { tasks: [], theme: 'dark', version: '0.1.0' }, page = 'tasks', filter: TaskFilter = 'all', repo = '', selected = '', tab = 'flow', think = false, timeline: Timeline | undefined, report = '', generation = 0, loading = false, queued = false, detailSignature = '';
 let query = '', taskList: TaskListView | undefined;
+let selecting = false;
+const checked = new Set<string>();
+async function deleteTasks(ids: string[]) {
+    try {
+        if (await window.dock.deleteTasks(ids)) {
+            selecting = false;
+            checked.clear();
+            list();
+        }
+    } catch (error) { notice(error); }
+}
 const preferences = new PreferencesView(() => { nav(); pageView(); }, () => { nav(); if(page==='tasks'&&!preferences.wizard) header(); });
 const current = () => state.tasks.find(t => t.id === selected);
 const headerKey = (t: Task) => JSON.stringify([t.id, t.title, t.status, t.role, t.started, t.ended, t.minutes, t.exit, t.signal, t.commit, t.dispatcher?.host,t.managed,preferences.settings?.managed]);
@@ -31,6 +42,8 @@ function pageView() {
     generation++;
     timeline = undefined;
     taskList = undefined;
+    selecting = false;
+    checked.clear();
     loading = false;
     content.onclick = null;
     preferences.unmount();
@@ -39,7 +52,13 @@ function pageView() {
         return;
     }
     content.innerHTML = `<div class="page-h"></div><div class="split"><div class="edge"><div class="task-search"><input class="inp" type="search" data-task-search aria-label="${c.searchTasks}" placeholder="${c.searchTasks}" value="${esc(query)}" autocomplete="off" spellcheck="false"></div><div class="tlist scroll"></div></div><div class="detail"></div></div>`;
-    taskList = new TaskListView(root.querySelector<HTMLElement>('.tlist')!);
+    const toolbar = document.createElement('div');
+    toolbar.className = 'task-selection';
+    toolbar.hidden = true;
+    toolbar.innerHTML = `<button class="btn sm" data-check-all>${c.selectAll}</button><button class="btn sm danger" data-delete-selected></button>`;
+    const box = root.querySelector<HTMLElement>('.tlist')!;
+    box.before(toolbar);
+    taskList = new TaskListView(box);
     list();
     detail();
 }
@@ -49,6 +68,25 @@ function list() {
     const { tasks, counts } = selectTasks(state.tasks, repo, filter, query);
     const pageHeader = root.querySelector('.page-h')!;
     if (!pageHeader.children.length) pageHeader.innerHTML = `<h1>${c.tasks}</h1><div class="segm">${[['all', c.all], ['run', c.status.run], ['issues', c.issues]].map(([key, label]) => `<button data-filter="${key}" class="${filter === key ? 'on' : ''}">${label} <span class="n">0</span></button>`).join('')}</div><button class="sel" data-project aria-haspopup="listbox" aria-expanded="false"><span class="ph">${esc(repo ? repo.split(/[\\/]/).at(-1) : c.projects)}</span>${icon('arrow-down-s-line')}</button><span class="sp"></span><button class="btn icon quiet" data-import data-tip="${c.import}" aria-label="${c.import}">${icon('folder-add-line')}</button>`;
+    let toggle = pageHeader.querySelector<HTMLButtonElement>('[data-batch]');
+    if (!toggle) {
+        toggle = document.createElement('button');
+        toggle.className = 'btn quiet';
+        toggle.dataset.batch = '';
+        pageHeader.insertBefore(toggle, pageHeader.querySelector('[data-import]'));
+    }
+    toggle.textContent = selecting ? c.cancel : c.selectTasks;
+    toggle.setAttribute('aria-pressed', String(selecting));
+    const toolbar = root.querySelector<HTMLElement>('.task-selection')!;
+    toolbar.hidden = !selecting;
+    if (selecting) {
+        const eligible = new Set(tasks.filter(t => t.status !== 'run').map(t => t.id));
+        for (const id of checked) if (!eligible.has(id)) checked.delete(id);
+        const remove = toolbar.querySelector<HTMLButtonElement>('[data-delete-selected]')!;
+        remove.disabled = !checked.size;
+        remove.textContent = c.deleteSelected(checked.size);
+        toolbar.querySelector<HTMLButtonElement>('[data-check-all]')!.disabled = eligible.size === checked.size;
+    }
     for (const button of pageHeader.querySelectorAll<HTMLElement>('[data-filter]')) {
         button.classList.toggle('on', button.dataset.filter === filter);
         button.querySelector('.n')!.textContent = String(counts[button.dataset.filter as TaskFilter]);
@@ -74,11 +112,15 @@ function list() {
             node.className = 'tgroup';
             node.innerHTML = `${esc(day)}<span class="mono">${stamp}</span>`;
         } });
-        for (const t of rows) entries.push({ key: 'task:' + t.id, tag: 'button', signature: JSON.stringify([t, selected === t.id]), render(node) {
+        for (const t of rows) entries.push({ key: 'task:' + t.id, tag: 'button', signature: JSON.stringify([t, selected === t.id, selecting, checked.has(t.id)]), render(node) {
             const tail = t.imported ? c.imported : t.status === 'run' ? t.last : t.status === 'fail' ? `exit=${t.exit}` : t.status === 'stop' ? (t.signal === 'stopped-by-app' ? c.stoppedShort : t.signal === 'stopped-by-command' ? c.stoppedByCommandShort : c.closed) : t.commit ?? (t.sandbox === 'read-only' ? c.readonly : '');
             node.className = `trow is-${t.status === 'run' ? 'running' : t.status}${selected === t.id ? ' on' : ''}`;
             node.dataset.task = t.id;
+            (node as HTMLButtonElement).disabled = selecting && t.status === 'run';
+            if (selecting) node.setAttribute('aria-pressed', String(checked.has(t.id)));
+            else node.removeAttribute('aria-pressed');
             node.innerHTML = `${mark(t.status)}<span class="tm"><b>${esc(t.title)}</b><span class="${t.status === 'run' ? 'live' : ''}">${esc(project(t))}${tail ? ' · ' + esc(tail) : ''}</span></span><span class="ts"><span class="mono" ${t.status === 'run' ? `data-elapsed="${esc(t.id)}"` : ''}>${t.status === 'run' ? elapsed(t) : clock(t.started)}</span></span>`;
+            if (selecting && t.status !== 'run') node.firstElementChild!.innerHTML = icon(checked.has(t.id) ? 'checkbox-fill' : 'checkbox-blank-line');
         } });
     }
     if (!tasks.length) entries.push({ key: 'empty', tag: 'div', signature: String(state.tasks.length > 0), render(node) {
@@ -294,7 +336,23 @@ root.addEventListener('click', async (e) => {
         menu(b, [{ label: c.projects, run: () => { repo = ''; list(); } }, ...[...new Set(state.tasks.map(t => t.repo))].map(value => ({ label: value.split(/[\\/]/).at(-1)!, run: () => { repo = value; list(); } }))], true);
     else if (b.hasAttribute('data-import'))
         void window.dock.import().catch(notice);
+    else if (b.hasAttribute('data-batch')) {
+        selecting = !selecting;
+        checked.clear();
+        list();
+    }
+    else if (b.hasAttribute('data-check-all')) {
+        for (const t of selectTasks(state.tasks, repo, filter, query).tasks) if (t.status !== 'run') checked.add(t.id);
+        list();
+    }
+    else if (b.hasAttribute('data-delete-selected')) void deleteTasks([...checked]);
     else if (d.task) {
+        if (selecting) {
+            if (checked.has(d.task)) checked.delete(d.task);
+            else checked.add(d.task);
+            list();
+            return;
+        }
         selected = d.task;
         tab = current()?.status === 'done' ? 'report' : 'flow';
         list();
@@ -336,7 +394,8 @@ root.addEventListener('click', async (e) => {
     }
     else if (b.hasAttribute('data-more')) {
         const t = current()!;
-        menu(b, [{ label: c.openRepo, run: () => void action('repo') }, ...(t.spec ? [{ label: c.openSpec, run: () => void action('spec') }] : []), { label: c.openReport, run: () => void action('report') }, { label: c.openProgress, run: () => void action('progress') }, { label: c.copyName, run: () => void action('copy') }, { label: c.hide, separator: true, disabled: t.status === 'run', run: () => void action('hide') }]);
+        menu(b, [{ label: c.openRepo, run: () => void action('repo') }, ...(t.spec ? [{ label: c.openSpec, run: () => void action('spec') }] : []), { label: c.openReport, run: () => void action('report') }, { label: c.openProgress, run: () => void action('progress') }, { label: c.copyName, run: () => void action('copy') }, { label: c.hide, separator: true, disabled: t.status === 'run', run: () => void action('hide') },
+            { label: c.deleteTask, disabled: t.status === 'run', run: () => void deleteTasks([t.id]) }]);
     }
     else if (d.open)
         void action(d.open);

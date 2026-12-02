@@ -36,6 +36,7 @@
 | `spawned` | `id`、`codexPid`、`at`；**`agentPid`**（和 `codexPid` 相同，新读取方用它） |
 | `end` | `id`、`exit`、`at`、`minutes` |
 | `interrupted` | `id`、`signal`、`at` |
+| `deleted` | `id`、`at`。监控软件在用户删除已结束的任务时追加。任务列表和派发脚本的历史查询忽略这个 ID。默认保留项目中的任务文件，用户可以单独勾选清理。 |
 
 - `interrupted` 的 `signal`：派发脚本收到的信号名（`SIGINT`、`SIGTERM`、`SIGBREAK`、`SIGHUP`）；`stopped-by-app`（在监控软件里停止）；`stopped-by-command`（派发脚本的 `--stop`，见第 9 节）。其他读取方可能写自己的值，读取方不认识的值一律按"中断"处理。
 - `model` / `effort` / `tier` 在没有覆盖、交给干活方自己配置时写 `null`。旧的读取方显示时可能出现空白，这是可以接受的退化。

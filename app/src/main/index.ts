@@ -127,6 +127,21 @@ app.whenReady().then(async () => {
       catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
     });
     handle('snapshot', () => snapshot());
+    handle('delete-tasks', async (ids: unknown) => {
+        if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string')) throw Error(c.changed);
+        const keys = new Set<string>(ids);
+        const tasks = registry.tasks.filter(t => keys.has(t.id));
+        if (tasks.length !== keys.size || tasks.some(t => t.status === 'run')) throw Error(c.changed);
+        const result = await dialog.showMessageBox(win, {
+            type: 'question', message: tasks.length === 1 ? `删除「${tasks[0].title}」？` : `删除选中的 ${tasks.length} 个任务？`,
+            detail: '删除后，任务将从历史记录中移除。', buttons: [c.cancel, c.deleteTask],
+            cancelId: 0, defaultId: 0, checkboxLabel: '同时清理这些任务的日志和汇报文件', checkboxChecked: false,
+        });
+        if (result.response !== 1) return false;
+        await registry.remove([...keys], result.checkboxChecked);
+        for (const t of tasks) { allowedFiles.delete(t.id); reportCache.delete(t.report); }
+        return true;
+    });
     handle('detail', async (id) => ({ report: await cachedReport(task(id).report) }));
     const allowedFiles = new Map<string, Set<string>>();
     handle('events', async (id, cursor, before) => { if (!validCursor(cursor) || before !== undefined && typeof before !== 'boolean')

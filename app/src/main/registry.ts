@@ -7,12 +7,46 @@ import { commitFrom } from '../shared/markdown';
 import { c } from '../shared/copy';
 import { dispatchMatches, type Platform, type ProcessInfo } from './platform';
 import { canonicalPath } from '../../../skills/codex-dispatch/lib/paths.mjs';
+import { cleanupPaths, ignoreMissing } from './taskFiles';
 const repositoryKey = (repo: string) => { const file = canonicalPath(repo); return process.platform === 'win32' ? file.toLowerCase() : file; };
-export function mergeLine(tasks: Map<string, Task>, line: string) {
+function taskIdentity(t: Task, repos: Map<string, string>) {
+    if (!repos.has(t.repo)) repos.set(t.repo, repositoryKey(t.repo));
+    return JSON.stringify([repos.get(t.repo), t.name, Math.floor(t.started / 1000)]);
+}
+interface TaskSummary {
+    progressStamp: string;
+    reportStamp: string;
+    last: string;
+    progressTime?: number;
+    footer?: { exit: number | null; minutes: number; report: string };
+    commit?: string;
+}
+
+async function taskSummary(t: Task, cached?: TaskSummary): Promise<TaskSummary> {
+    const [progress, report] = await Promise.all([t.progress, t.report].map(file => stat(file).catch(ignoreMissing)));
+    const stamp = (file: string, info: typeof progress) => JSON.stringify([file, info?.ino, info?.size, info?.mtimeMs, info?.ctimeMs]);
+    const progressStamp = stamp(t.progress, progress), reportStamp = stamp(t.report, report);
+    if (cached?.progressStamp === progressStamp && cached.reportStamp === reportStamp) return cached;
+    const summary: TaskSummary = { last: '', ...cached, progressStamp, reportStamp, progressTime: progress?.mtimeMs };
+    if (cached?.progressStamp !== progressStamp) {
+        const text = progress ? await tail(t.progress) : '';
+        const last = text.trimEnd().split('\n').at(-1) ?? '';
+        summary.last = last.replace(/^\[.*?\]\s*/, '');
+        const footer = text.endsWith('\n') && /^=== Codex 结束：exit=(null|-?\d+)，用时 (\d+(?:\.\d+)?) 分钟，汇报在 (.+) ===$/.exec(last);
+        summary.footer = footer ? { exit: footer[1] === 'null' ? null : Number(footer[1]), minutes: Number(footer[2]), report: footer[3] } : undefined;
+    }
+    if (cached?.reportStamp !== reportStamp) summary.commit = report ? commitFrom(await reportText(t.report)) : undefined;
+    return summary;
+}
+export function mergeLine(tasks: Map<string, Task>, line: string, deleted?: Set<string>) {
     try {
         const e = JSON.parse(line);
         if (e.v !== 1 || typeof e.id !== 'string')
             return;
+        if (e.event === 'deleted') {
+            deleted?.add(e.id);
+            return;
+        }
         if (e.event === 'start') {
             if (!['repo', 'name', 'progress', 'report'].every(k => typeof e[k] === 'string') || !Number.isFinite(e.started) || !Number.isFinite(new Date(e.started).getTime()) || !path.isAbsolute(e.repo) || !path.isAbsolute(e.progress) || !path.isAbsolute(e.report))
                 return;
@@ -46,11 +80,15 @@ export function mergeLine(tasks: Map<string, Task>, line: string) {
     }
     catch { /* 单行损坏不影响后续记录。 */ }
 }
-export function parseRegistry(text: string) { const tasks = new Map<string, Task>(); for (const line of text.slice(0, text.lastIndexOf('\n') + 1).split('\n'))
-    mergeLine(tasks, line); return [...tasks.values()]; }
+export function parseRegistry(text: string) {
+    const tasks = new Map<string, Task>(), deleted = new Set<string>();
+    for (const line of text.slice(0, text.lastIndexOf('\n') + 1).split('\n')) mergeLine(tasks, line, deleted);
+    return [...tasks.values()].filter(t => !deleted.has(t.id));
+}
 export function statusOf(t: Task, ps: ProcessInfo[]): Task['status'] { return t.exit !== undefined ? (t.exit === 0 ? 'done' : 'fail') : t.status === 'stop' ? 'stop' : dispatchMatches(ps.find(p => p.pid === t.pid), t.started) ? 'run' : 'stop'; }
 export class RegistryReader {
     rows = new Map<string, Task>();
+    deleted = new Set<string>();
     private offset = 0;
     private identity = '';
     async read(file: string) {
@@ -58,6 +96,7 @@ export class RegistryReader {
             throw e; return null; });
         if (!h) {
             this.rows.clear();
+            this.deleted.clear();
             this.offset = 0;
             return [];
         }
@@ -65,6 +104,7 @@ export class RegistryReader {
             const s = await h.stat(), identity = `${s.ino}:${s.birthtimeMs}`;
             if (identity !== this.identity || s.size < this.offset) {
                 this.rows.clear();
+                this.deleted.clear();
                 this.offset = 0;
                 this.identity = identity;
             }
@@ -76,10 +116,10 @@ export class RegistryReader {
                 if (!end)
                     break;
                 for (const line of b.subarray(0, end).toString('utf8').split('\n'))
-                    mergeLine(this.rows, line);
+                    mergeLine(this.rows, line, this.deleted);
                 this.offset += end;
             }
-            return [...this.rows.values()].map(t => ({ ...t }));
+            return [...this.rows.values()].filter(t => !this.deleted.has(t.id)).map(t => ({ ...t }));
         }
         finally {
             await h.close();
@@ -144,6 +184,7 @@ export class Registry {
     private ready = false;
     private closed = false;
     private missingSince = new Map<string, number>();
+    private summaries = new Map<string, TaskSummary>();
     private mutations: Promise<unknown> = Promise.resolve();
     constructor(readonly home: string, readonly data: string, readonly platform: Platform, private changed: (tasks: Task[]) => void, private finished: (t: Task) => void, private error: (e: unknown) => void) { }
     get file() { return path.join(this.home, 'runs.jsonl'); }
@@ -177,35 +218,60 @@ export class Registry {
         if (this.closed)
             return;
         const rows = await this.reader.read(this.file), ps = await this.platform.processes(rows.filter(t => t.status === 'run' && t.pid).map(t => t.pid));
+        const previous = new Map(this.tasks.map(t => [t.id, t]));
+        const processes = new Map(ps.map(p => [p.pid, p]));
+        let latestRows: Map<string, Task> | undefined;
+        const inferred = new Set<string>();
         for (const t of rows) {
-            const status = statusOf(t, ps);
-            if (t.status === 'run' && status === 'stop') {
-                const since = this.missingSince.get(t.id) ?? Date.now();
+            if (t.status === 'run' && !dispatchMatches(processes.get(t.pid), t.started)) {
+                // 启动时已经退出的是历史记录；本次运行中消失的进程才需要等待结束事件。
+                const since = this.missingSince.get(t.id) ?? (this.ready ? Date.now() : -Infinity);
                 this.missingSince.set(t.id, since);
                 // 到达宽限期后再次读取，避免平台查询期间刚写入的终止记录被遗漏。
                 if (Date.now() - since >= 3000) {
-                    const latest = (await this.reader.read(this.file)).find(row => row.id === t.id);
+                    latestRows ??= new Map((await this.reader.read(this.file)).map(row => [row.id, row]));
+                    const latest = latestRows.get(t.id);
                     if (latest && latest.status !== 'run') {
                         Object.assign(t, latest);
                         this.missingSince.delete(t.id);
-                    } else t.status = 'stop';
+                    } else {
+                        t.status = 'stop';
+                        inferred.add(t.id);
+                    }
                 } else t.status = 'run';
             } else {
                 this.missingSince.delete(t.id);
-                t.status = status;
             }
-            if (t.status === 'stop' && !t.ended)
-                t.ended = this.tasks.find(x => x.id === t.id)?.ended ?? Date.now();
         }
-        const identities = new Set(rows.map(t => `${repositoryKey(t.repo)}:${t.name}:${Math.floor(t.started / 1000)}`));
-        const next = [...rows, ...this.imports.filter(t => !identities.has(`${repositoryKey(t.repo)}:${t.name}:${Math.floor(t.started / 1000)}`))].filter(t => t.status === 'run' || !this.hidden.has(this.key(t))).sort((a, b) => b.started - a.started);
+        const repos = new Map<string, string>();
+        const identity = (t: Task) => taskIdentity(t, repos);
+        const identities = new Set(this.imports.length ? Array.from(this.reader.rows.values(), identity) : []);
+        const next = [...rows, ...this.imports.filter(t => !identities.has(identity(t)))]
+            .filter(t => !this.reader.deleted.has(t.id) && (t.status === 'run' || !this.hidden.has(this.key(t))))
+            .sort((a, b) => b.started - a.started);
+        const summaries = new Map<string, TaskSummary>();
         for (const t of next) {
-            t.last = (await tail(t.progress)).trimEnd().split('\n').at(-1)?.replace(/^\[.*?\]\s*/, '') ?? '';
-            t.commit = commitFrom(await reportText(t.report));
+            const summary = await taskSummary(t, this.summaries.get(t.id));
+            summaries.set(t.id, summary);
+            t.last = summary.last;
+            t.commit = summary.commit;
+            if (inferred.has(t.id)) {
+                // 派发器先写进度末行，再写清单；两次写入之间退出时仍可还原实际结果。
+                const footer = summary.footer;
+                if (footer && footer.report === t.report) {
+                    t.exit = footer.exit;
+                    t.status = t.exit === 0 ? 'done' : 'fail';
+                    t.minutes = footer.minutes;
+                    t.ended = t.started + t.minutes * 60000;
+                } else {
+                    t.ended = previous.get(t.id)?.ended ?? summary.progressTime ?? t.started;
+                }
+            }
         }
+        this.summaries = summaries;
         if (this.ready)
             for (const t of next)
-                if (t.status !== 'run' && this.tasks.find(x => x.id === t.id)?.status === 'run')
+                if (t.status !== 'run' && previous.get(t.id)?.status === 'run')
                     this.finished(t);
         if (this.closed)
             return;
@@ -236,6 +302,60 @@ export class Registry {
     hide(id: string) { return this.serial(async () => { await this.refresh(); const t = this.tasks.find(t => t.id === id); if (!t || t.status === 'run')
         throw Error(c.changed); const ps = t.pid ? await this.platform.processes([t.pid]) : []; if (dispatchMatches(ps[0], t.started))
         throw Error(c.changed); this.hidden.add(this.key(t)); await this.save(); await this.refresh(); }); }
+    remove(ids: string[], cleanFiles: boolean) {
+        return this.serial(async () => {
+            await this.refresh();
+            const visible = new Map(this.tasks.map(t => [t.id, t]));
+            const selected = [...new Set(ids)].map(id => {
+                const t = visible.get(id);
+                if (!t || t.status === 'run') throw Error(c.changed);
+                return t;
+            });
+            const uncertain = selected.filter(t => this.reader.rows.get(t.id)?.status === 'run');
+            const pids = new Set(uncertain.flatMap(t => [t.pid, t.agentPid].filter((n): n is number => Number.isSafeInteger(n) && Number(n) > 0)));
+            const processes = new Map((await this.platform.processes([...pids])).map(p => [p.pid, p]));
+            for (const t of uncertain) {
+                const agent = t.agentPid && processes.get(t.agentPid);
+                if (dispatchMatches(processes.get(t.pid), t.started) || (agent && agent.command.toLowerCase().includes(t.report.toLowerCase())))
+                    throw Error(c.changed);
+            }
+            const files = new Map<string, string[]>();
+            if (cleanFiles) {
+                const owners = new Map<string, Set<string>>();
+                const repos = new Map<string, string>();
+                const registered = new Set(Array.from(this.reader.rows.values(), t => taskIdentity(t, repos)));
+                const imported = this.imports.filter(t => !registered.has(taskIdentity(t, repos)));
+                for (const t of [...this.reader.rows.values(), ...imported]) {
+                    if (this.reader.deleted.has(t.id)) continue;
+                    for (const file of [t.progress, t.report, t.raw, t.events]) {
+                        if (!file) continue;
+                        const key = repositoryKey(file);
+                        if (!owners.has(key)) owners.set(key, new Set());
+                        owners.get(key)!.add(t.id);
+                    }
+                }
+                for (const t of selected) {
+                    const paths = await cleanupPaths(t);
+                    for (const file of paths) {
+                        const others = owners.get(repositoryKey(file));
+                        if (others && [...others].some(id => id !== t.id)) throw Error('记录文件也属于其他任务，请保留文件后删除');
+                    }
+                    files.set(t.id, paths);
+                }
+            }
+            // 每完成一条才追加删除事件，避免改写清单时丢掉并行派发的新事件。
+            try {
+                for (const t of selected) {
+                    for (const file of files.get(t.id) ?? []) await unlink(file).catch(ignoreMissing);
+                    await appendFile(this.file, '\n' + JSON.stringify({ v: 1, event: 'deleted', id: t.id, at: Date.now() }) + '\n');
+                    this.missingSince.delete(t.id);
+                }
+            } finally {
+                await this.work;
+                await this.refresh();
+            }
+        });
+    }
     stop(id: string) {
         return this.serial(async () => {
             await this.refresh();

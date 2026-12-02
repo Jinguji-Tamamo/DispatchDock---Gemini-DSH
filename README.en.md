@@ -45,6 +45,8 @@ Each dispatcher gets its own synthesized skill overlay installed into its dedica
 
 ## The app
 
+To delete a single task, open its **More** menu. **Batch select** lets you select finished tasks in the current search and filter results. The confirmation keeps files by default. Select the cleanup checkbox to also remove the selected tasks’ logs and reports from `.codex-runs`.
+
 | | |
 |---|---|
 | ![Report tab, with the TODO(design) and inference sections highlighted](docs/images/report-light.png) | ![Connections page, showing installed skill versions per dispatcher and Codex status](docs/images/connect-dark.png) |

@@ -47,6 +47,18 @@ function setup(t) {
   return { base, root, home, env, config, invoke };
 }
 
+test('Windows 遇到旧派发虚拟环境才提示使用项目解释器', t => {
+  const s = setup(t);
+  const args = parseArgs(['检查']);
+  const prompt = platform => taskDetails(s.root, args, platform).prompt;
+  assert.doesNotMatch(prompt('win32'), /0xc0000142/);
+  const old = path.join(s.root, '.codex-runs', 'old-venv');
+  fs.mkdirSync(old, { recursive: true });
+  fs.writeFileSync(path.join(old, 'pyvenv.cfg'), 'version = 3.12');
+  assert.match(prompt('win32'), /Scripts\/python\.exe.*0xc0000142/);
+  assert.doesNotMatch(prompt('darwin'), /0xc0000142/);
+});
+
 test('端到端：参数完整、清单兼容、事件顺序、原始日志和汇报', t => {
   const s = setup(t), result = s.invoke(['--host', 'claude-code'], { CLAUDE_CODE_SESSION_ID: 'fake-session' });
   assert.equal(result.status, 0, result.stderr);

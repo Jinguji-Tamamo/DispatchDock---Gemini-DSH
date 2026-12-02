@@ -86,6 +86,7 @@ export interface API {
     }>;
     events(id: string, cursor?: Cursor, before?: boolean): Promise<Page>;
     action(id: string, action: string, value?: string): Promise<void>;
+    deleteTasks(ids: string[]): Promise<boolean>;
     import(): Promise<void>;
     subscribe(callback: (snapshot: Snapshot) => void): () => void;
 }

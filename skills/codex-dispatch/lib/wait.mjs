@@ -48,8 +48,10 @@ const repoKey = value => {
 };
 export function findStart(file, root, name) {
   const current = repoKey(root);
+  const deleted = new Set();
   for (const row of reverseRows(file)) {
-    if (row.event === 'start' && typeof row.repo === 'string' && repoKey(row.repo) === current
+    if (row.event === 'deleted') deleted.add(row.id);
+    if (row.event === 'start' && !deleted.has(row.id) && typeof row.repo === 'string' && repoKey(row.repo) === current
       && (name === undefined || row.name === name)) return row;
   }
   return null;

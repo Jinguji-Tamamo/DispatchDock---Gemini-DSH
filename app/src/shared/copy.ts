@@ -1,5 +1,6 @@
 // 文案来自任务 003 与定稿；后续由设计负责人维护。
 export const c = {
+    deleteTask: '删除任务', selectTasks: '批量选择', selectAll: '全选当前结果', deleteSelected: (n: number) => `删除所选（${n}）`,
     app: 'DispatchDock', tasks: '任务', connect: '连接', settings: '设置', about: '关于', placeholder: '【待 004 实现】', protocol: '文件协议 v1',
     status: { run: '进行中', done: '已完成', fail: '失败', stop: '已中断' },
     all: '全部', issues: '失败或中断', projects: '全部项目', import: '导入旧任务', today: '今天', yesterday: '昨天',

@@ -55,6 +55,9 @@ test('导入通过目录别名访问的已登记任务时不重复显示', async
     await registry.import(alias);
     assert.equal(registry.tasks.length, 1);
     assert.equal(registry.tasks[0].id, entry.id);
+    await registry.remove([entry.id], false);
+    await registry.import(alias);
+    assert.equal(registry.tasks.length, 0);
 });
 test('Unix 上已删除且仅大小写不同的仓库仍分别保留导入任务', { skip: process.platform === 'win32' }, async t => {
     const { home, entry, task } = await fixture();
@@ -142,8 +145,62 @@ test('进程消失先宽限三秒并重读命令停止记录，不提前通知',
   } finally {await registry.close();}
 });
 test('消失超过三秒仍无结束记录才判为中断',async()=>{
-  const {home}=await fixture();
-  const registry=new Registry(home,path.join(home,'monitor'),{processes:async()=>[],killTree:async()=>{},open:async()=>{}},()=>{},()=>{},e=>{throw e;});
-  try {await registry.start();assert.equal(registry.tasks[0].status,'run');await new Promise(r=>setTimeout(r,3100));await registry.refresh();assert.equal(registry.tasks[0].status,'stop');}
+  const {home}=await fixture(); let alive = true, notified = 0;
+  const registry=new Registry(home,path.join(home,'monitor'),{processes:async()=>alive?[ps]:[],killTree:async()=>{},open:async()=>{}},()=>{},()=>notified++,e=>{throw e;});
+  try {await registry.start(); alive=false; await registry.refresh();assert.equal(registry.tasks[0].status,'run');await new Promise(r=>setTimeout(r,3100));await registry.refresh();assert.equal(registry.tasks[0].status,'stop');assert.equal(notified,1);}
   finally {await registry.close();}
+});
+
+test('重复启动安静恢复历史任务，仅接受完整且属于本任务的结束行', async t => {
+    const { home, entry } = await fixture();
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const records = ['missing', 'ok', 'failed', 'partial', 'wrong'].map(id => ({
+        ...entry, id, name: id, progress: path.join(home, id + '.progress.log'), report: path.join(home, id + '.md'),
+    }));
+    for (const r of records.slice(1)) {
+        const report = r.id === 'wrong' ? 'other.md' : r.report;
+        await writeFile(r.progress, `=== Codex 结束：exit=${r.id === 'failed' ? 7 : 0}，用时 1.1 分钟，汇报在 ${report} ===${r.id === 'partial' ? '' : '\n'}`);
+    }
+    await writeFile(path.join(home, 'runs.jsonl'), lines(...records));
+    for (let i = 0; i < 2; i++) {
+        const registry = new Registry(home, path.join(home, 'monitor'), { processes: async () => [], killTree: async () => {}, open: async () => {} },
+            () => {}, () => assert.fail('历史任务不应弹通知'), e => { throw e; });
+        try {
+            await registry.start();
+            await registry.refresh();
+            assert.deepEqual(registry.tasks.map(t => t.status), ['stop', 'done', 'fail', 'stop', 'stop']);
+            assert.equal(registry.tasks[2].exit, 7);
+        } finally { await registry.close(); }
+    }
+});
+
+test('批量删除可保留或清理记录文件，保护运行任务、外部路径和保留的任务', async t => {
+    const { home, entry } = await fixture();
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const dir = path.join(home, '.codex-runs');
+    await mkdir(dir);
+    const records = ['keep', 'clean', 'unsafe', 'live', 'other'].map((id, i) => ({ ...entry, id, name: id, pid: i === 3 ? ps.pid : 0,
+        progress: path.join(dir, id + '.progress.log'), report: path.join(i === 2 ? home : dir, id + '.md'),
+        events: path.join(dir, id + '.events.jsonl'), raw: path.join(dir, id + '.log') }));
+    for (const r of records) {
+        for (const file of [r.progress, r.report, r.raw, r.events]) await writeFile(file, r.id);
+    }
+    const file = path.join(home, 'runs.jsonl');
+    await writeFile(file, lines(...records, ...records.filter(r => r.id !== 'live').map(r => ({ v: 1, event: 'end', id: r.id, exit: 0 }))));
+    const registry = new Registry(home, path.join(home, 'monitor'), { processes: async () => [ps], killTree: async () => assert.fail(), open: async () => {} },
+        () => {}, () => {}, e => { throw e; });
+    try {
+        await registry.start();
+        await assert.rejects(registry.remove(['keep', 'live'], true));
+        await assert.rejects(registry.remove(['clean', 'unsafe'], true));
+        assert.equal(await readFile(records[1].report, 'utf8'), 'clean');
+        assert.equal(await readFile(records[2].report, 'utf8'), 'unsafe');
+        await registry.remove(['keep', 'other'], false);
+        assert.equal(await readFile(records[0].report, 'utf8'), 'keep');
+        await registry.remove(['clean'], true);
+        for (const file of [records[1].progress, records[1].report, records[1].raw, records[1].events])
+            await assert.rejects(readFile(file), { code: 'ENOENT' });
+        assert.deepEqual(parseRegistry(await readFile(file, 'utf8')).map(t => t.id), ['unsafe', 'live']);
+        assert.deepEqual((await new RegistryReader().read(file)).map(t => t.id), ['unsafe', 'live']);
+    } finally { await registry.close(); }
 });

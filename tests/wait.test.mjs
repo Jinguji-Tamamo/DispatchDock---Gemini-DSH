@@ -45,6 +45,15 @@ async function until(fn) {
   while (!fn()) { if (Date.now() > deadline) throw Error('等待测试条件超时'); await delay(20); }
 }
 
+test('历史查找跳过已删除任务，可继续等待同仓库的其他任务', t => {
+  const f = fixture(t);
+  f.append(f.start({ id: 'older', name: '保留' }));
+  f.append(f.start());
+  f.append({ event: 'deleted', id: 'sample' });
+  assert.equal(findStart(f.file, f.repo, '中文任务'), null);
+  assert.equal(findStart(f.file, f.repo).id, 'older');
+});
+
 for (const code of [0, 7]) test(`已结束 exit=${code}：输出原因和结果，所有文件保持只读`, async t => {
   const f = fixture(t), start = f.start();
   f.append(start); f.append({ event: 'end', id: start.id, exit: code });
