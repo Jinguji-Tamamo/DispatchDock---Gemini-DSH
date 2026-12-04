@@ -47,16 +47,12 @@ function setup(t) {
   return { base, root, home, env, config, invoke };
 }
 
-test('Windows 遇到旧派发虚拟环境才提示使用项目解释器', t => {
+test('全新仓库的 Windows 派发预览也提供临时 Python 入口', t => {
   const s = setup(t);
-  const args = parseArgs(['检查']);
-  const prompt = platform => taskDetails(s.root, args, platform).prompt;
-  assert.doesNotMatch(prompt('win32'), /0xc0000142/);
-  const old = path.join(s.root, '.codex-runs', 'old-venv');
-  fs.mkdirSync(old, { recursive: true });
-  fs.writeFileSync(path.join(old, 'pyvenv.cfg'), 'version = 3.12');
-  assert.match(prompt('win32'), /Scripts\/python\.exe.*0xc0000142/);
-  assert.doesNotMatch(prompt('darwin'), /0xc0000142/);
+  const result = s.invoke([], { CODEX_DRY_RUN: '1' });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout.includes('python-task.mjs'), process.platform === 'win32');
+  assert.equal(fs.existsSync(path.join(s.root, '.codex-runs')), false);
 });
 
 test('端到端：参数完整、清单兼容、事件顺序、原始日志和汇报', t => {
@@ -79,7 +75,8 @@ test('端到端：参数完整、清单兼容、事件顺序、原始日志和�
   assert.equal(fs.readFileSync(start.report, 'utf8'), 'OK\n');
   const echo = JSON.parse(fs.readFileSync(s.env.FAKE_ECHO, 'utf8'));
   assert.deepEqual(echo.args, ['exec', '--json', '-C', fs.realpathSync(s.root), '-s', 'workspace-write', '-o', start.report, '-']);
-  assert.equal(echo.prompt, '执行中不要弹出让用户选择或确认的提示。小的不一致（例如工具、浏览器的名字和任务说明写法不同，但显然是同一个东西）自己判断后继续，在汇报里写明；只有真正必须用户决定的事（付款、对外发布、登录、验证码、改账号设置等）才停下：直接结束本轮，在汇报里说明原因，不要弹窗等用户选。\n任务：\n只回复 OK');
+  assert.equal(echo.prompt.split('\nWindows Python：')[0], '执行中不要弹出让用户选择或确认的提示。小的不一致（例如工具、浏览器的名字和任务说明写法不同，但显然是同一个东西）自己判断后继续，在汇报里写明；只有真正必须用户决定的事（付款、对外发布、登录、验证码、改账号设置等）才停下：直接结束本轮，在汇报里说明原因，不要弹窗等用户选。\n任务：\n只回复 OK');
+  assert.equal(echo.prompt.includes('python-task.mjs'), process.platform === 'win32');
   const events = jsonl(start.events);
   events.forEach((e, n) => { assert.equal(e.seq, n + 1); assert.equal(e.v, 1); assert.ok(e.at >= start.started); });
   assert.deepEqual(new Set(events.map(e => e.kind)), new Set(['say', 'think', 'cmd', 'file', 'plan', 'tool', 'turn', 'error', 'text']));

@@ -13,6 +13,7 @@ import { waitForTask } from './wait.mjs';
 import { stopTask } from './stop.mjs';
 import { killProcessTree } from './process.mjs';
 import { canonicalPath } from './paths.mjs';
+import { windowsPythonInstructions } from '../python-task.mjs';
 
 export async function run({ adapter, scriptPath, args = process.argv.slice(2), env = process.env, root = process.cwd() }) {
   if (args[0] === '--stop') {
@@ -40,8 +41,10 @@ export async function run({ adapter, scriptPath, args = process.argv.slice(2), e
   const started = Date.now();
   // dry-run 在读取配置、检测 agent、创建目录之前返回。
   const paths = request ? existingPaths(root, request.name) : recordPaths(root, details.name, progressHeader(details.title, details.role?.name, started), dryRun);
+  const id = request?.id ?? `${paths.name}-${started}-${process.pid}`;
+  const prompt = [details.prompt, windowsPythonInstructions(id)].filter(Boolean).join('\n');
   if (dryRun) {
-    console.log(`记录名：${paths.name}\n----\n${details.prompt}`);
+    console.log(`记录名：${paths.name}\n----\n${prompt}`);
     return 0;
   }
   console.log(`记录名：${paths.name}\n进度：${paths.progress}`);
@@ -58,7 +61,6 @@ export async function run({ adapter, scriptPath, args = process.argv.slice(2), e
   };
   if (warning) { progress(warning); if (!interactive) console.log(warning); }
   if (request) progress(managedMessage(request.app));
-  const id = request?.id ?? `${paths.name}-${started}-${process.pid}`;
   const source = request?.dispatcher ?? dispatcher(parsed.opts.host, env, scriptPath);
   if (!request && acceptsManaged(home, config.managed === true)) {
     const app = viewerApp(home);
@@ -99,7 +101,7 @@ export async function run({ adapter, scriptPath, args = process.argv.slice(2), e
     return code ?? 1;
   };
   let command;
-  try { command = adapter.command({ root, report: paths.report, prompt: details.prompt, settings, detection, env }); }
+  try { command = adapter.command({ root, report: paths.report, prompt, settings, detection, env }); }
   catch (error) { emit({ kind: 'error', text: `启动 Codex 失败：${error.message}` }); return finish(1); }
   if (shouldWatch({ platform: process.platform, interactive, policy: settings.watchWindow, takeover: viewerTakesOver(home) })) openWatch(paths.name, paths.progress);
   return await new Promise(resolve => {

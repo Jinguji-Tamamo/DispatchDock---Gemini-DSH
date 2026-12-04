@@ -104,6 +104,10 @@ Codex 做完后，模型会读汇报、看提交、抽查验证，再用白话�
 
 想让模型按"设计负责人 + Codex 执行"的方式长期合作，在项目里说"用 dual-role-workflow 建立分工"。它会建好 `AGENTS.md`、角色文档和任务说明目录。
 
+### Windows 上的临时 Python 依赖
+
+任务优先使用项目指定的 Python 环境。需要临时安装测试包时，派发指令会给出本次任务专用的 `python-task.mjs` 命令。它通过 uv 查找本机已有的基础 Python，把 wheel 安装到 `.codex-runs/python-deps/` 下按任务和解释器划分的目录，再用同一个解释器运行测试。这样可以绕开部分 Windows 派发环境中会报 `0xc0000142` 的虚拟环境启动器。需要从源码构建的依赖请沿用项目自己的安装流程。
+
 ### 默认配置
 
 派发的默认值放在 `config.json`：Windows 在 `%APPDATA%\codex-dispatch\`，其他系统在 `~/.config/codex-dispatch/`。可以在软件的设置页改，也可以用命令：

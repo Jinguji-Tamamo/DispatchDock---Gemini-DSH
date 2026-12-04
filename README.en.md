@@ -102,6 +102,10 @@ Host-specific notes:
 
 The model reads the report, checks the commit, and summarizes the results when Codex finishes. For an ongoing "design lead + Codex executes" collaboration, ask it to set up `dual-role-workflow` in your project.
 
+### Temporary Python dependencies on Windows
+
+Tasks use the project's configured environment first. When a task needs temporary test packages, its dispatch prompt includes a task-specific `python-task.mjs` command. The helper asks uv for an installed base Python, installs wheels under `.codex-runs/python-deps/` in a directory specific to the task and interpreter, and runs tests with that interpreter. This avoids virtual environment launchers that can fail with `0xc0000142` in some Windows dispatch sessions. Use the project's installation procedure for dependencies that require source builds.
+
 ### Defaults
 
 Dispatch defaults live in `config.json`: `%APPDATA%\codex-dispatch\` on Windows, `~/.config/codex-dispatch/` elsewhere. Change them on the Settings page, or from the command line:
