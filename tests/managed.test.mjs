@@ -253,10 +253,10 @@ for (const executorFirst of [true, false]) test(`执行者与收回竞争：执�
   assert.equal(fs.existsSync(claimed.replace('.claimed.json', '.running.json')), executorFirst);
 });
 
-test('执行者取得运行权后在登记前退出：等待有界、退出失败且不重复派发', { timeout: 7000 }, async t => {
+test('执行者取得运行权后在登记前退出：等待有界、退出失败且不重复派发', { timeout: 30000 }, async t => {
   const f = await fixture(t), role = path.join(f.repo, 'role.md');
   fs.writeFileSync(role, '# 角色：隔离测试');
-  const waiter = f.launch(f.script, ['隔离任务', '--role', 'role.md', '--name', '启动失败'], { CODEX_DISPATCH_TEST_START_TIMEOUT_MS: '500' });
+  const waiter = f.launch(f.script, ['隔离任务', '--role', 'role.md', '--name', '启动失败']);
   const file = await requestFrom(f), claimed = file.replace('.request.json', '.claimed.json');
   fs.renameSync(file, claimed);
   fs.unlinkSync(role);

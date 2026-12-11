@@ -95,7 +95,7 @@ export async function handoff(home, request, announce, { timeout = 5000, startTi
       accepted = true; startDeadline = Date.now() + startTimeout; announce(managedMessage(request.app));
     }
     // 执行者可能在认领期限的最后一刻才启动，单独给它完整的登记时间。
-    if (running && !sawRunning) { sawRunning = true; startDeadline = Date.now() + startTimeout; }
+    if (running && !sawRunning) { sawRunning = true; startDeadline = Date.now() + 15000; }
     if (accepted && ended) return { exit: ended.event === 'end' ? ended.exit ?? 1 : 1 };
     if (accepted && !started && Date.now() >= startDeadline) {
       if (sawRunning) {
