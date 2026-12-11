@@ -8,6 +8,7 @@ import { inflateRawSync, crc32 } from 'node:zlib';
 import { packSkills, zip } from '../tools/pack-skills.mjs';
 import { exportPublic } from '../tools/export-public.mjs';
 import { distributionOptions } from '../tools/dist.mjs';
+import { releaseFiles } from '../tools/publish-release.mjs';
 import { icns, macSizes } from '../tools/icons.mjs';
 
 function fixture(t) {
@@ -29,6 +30,19 @@ test('公开导出只包含跟踪文件，排除内部目录、忽略文件与�
   assert.deepEqual(result.files, ['.gitignore', 'docs/protocol.md', 'keep.txt']);
   assert.equal(readFileSync(path.join(s.out, 'keep.txt'), 'utf8'), '公开内容');
   await assert.rejects(exportPublic(s.root, s.out, () => {}), /为空目录/);
+});
+test('Release 必须同时包含与标签版本匹配的 Windows 安装包和技能包', async t => {
+  const s = fixture(t), tag = 'v1.2.3';
+  s.put('package.json', '{"version":"1.2.3"}');
+  await assert.rejects(releaseFiles(s.root, 'v1.2.4'), /版本不一致/);
+  const names = ['DispatchDock-Setup-1.2.3-x64.exe', 'dispatchdock-skills-1.2.3.zip'];
+  s.put('release/' + names[0], 'data');
+  s.put('release/dispatchdock-skills-1.2.2.zip', 'previous');
+  await assert.rejects(releaseFiles(s.root, tag), { code: 'ENOENT' });
+  s.put('release/' + names[1], '');
+  await assert.rejects(releaseFiles(s.root, tag), /为空/);
+  s.put('release/' + names[1], 'data');
+  assert.deepEqual(await releaseFiles(s.root, tag), names.map(n => path.join(s.root, 'release', n)));
 });
 test('公开扫描大小写不敏感，文本有行号，二进制也扫描且不泄露原文', async t => {
   const s = fixture(t); s.git(['init', '-q']);

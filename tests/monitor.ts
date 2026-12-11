@@ -70,6 +70,18 @@ test('Unix 上已删除且仅大小写不同的仓库仍分别保留导入任务
     await registry.start();
     assert.equal(registry.tasks.length, 2);
 });
+test('监控仅读取显式开启的单次联网选项，旧记录与无效值不显示', () => {
+    for (const [input, expected] of [
+        [{}, {}],
+        [{ search: 'true', networkAccess: false }, {}],
+        [{ search: true }, { search: true }],
+        [{ networkAccess: true }, { networkAccess: true }],
+        [{ search: true, networkAccess: true }, { search: true, networkAccess: true }],
+    ]) {
+        const [task] = parseRegistry(lines(row(input)));
+        assert.deepEqual(Object.fromEntries(Object.entries(task).filter(([key]) => ['search', 'networkAccess'].includes(key))), expected);
+    }
+});
 test('清单合并、半行、坏行、未知字段，end 始终优先于 interrupted',()=>{
   const end={v:1,event:'end',id:'sample',exit:0,at:110000,minutes:1},stop={v:1,event:'interrupted',id:'sample',at:105000,signal:'stopped-by-app'};
   for(const middle of [[stop,end],[end,stop]]){const parsed=parseRegistry(lines(row({future:'ignore'}))+'broken\n'+lines(...middle)+JSON.stringify(row({id:'half'})));assert.equal(parsed.length,1);assert.equal(parsed[0].status,'done');assert.equal('future' in parsed[0],false);}
@@ -89,7 +101,8 @@ test('平台选择拒绝未支持的系统，macOS 拒绝无效 PID 并传播打
     assert.deepEqual(await platform.processes([]), []);
     await assert.rejects(platform.processes([-1]), /Invalid PID/);
     await assert.rejects(platform.processes([1.5]), /Invalid PID/);
-    await assert.rejects(platform.killTree(123), /Invalid process identity/);
+    for (const os of ['win32', 'darwin'] as const)
+        await assert.rejects(createPlatform(async () => '', os).killTree({ ...ps, command: 'unrelated' }, 100000), /Invalid process identity/);
     await assert.rejects(platform.open('/demo/report.md'), /打开失败/);
 });
 test('macOS 平台核对隔离派发进程并停止全部假子进程，保留无关进程', { skip: process.platform !== 'darwin' }, async t => {
@@ -117,15 +130,43 @@ test('macOS 平台核对隔离派发进程并停止全部假子进程，保留�
     const identity = list.find(value => value.pid === root.pid);
     assert.equal(identity?.name, 'node');
     assert.equal(dispatchMatches(identity, Date.now()), true);
-    await assert.rejects(platform.killTree(unrelated.pid!), /Invalid process identity/);
+    await assert.rejects(platform.killTree(list.find(p => p.pid === unrelated.pid)!, Date.now()), /Invalid process identity/);
     assert.equal(unrelated.signalCode, null);
-    await platform.killTree(root.pid!);
+    await platform.killTree(identity!, Date.now());
     treeStopped = true;
     await rootExit;
     assert.deepEqual(await platform.processes([root.pid!, childPid!]), []);
     assert.equal(unrelated.signalCode, null);
 });
 test('清单增量与截断恢复',async()=>{const {home,entry}=await fixture(),file=path.join(home,'runs.jsonl'),reader=new RegistryReader();assert.equal((await reader.read(file)).length,1);await appendFile(file,JSON.stringify({v:1,event:'end',id:'sample',exit:0,at:2}));assert.equal((await reader.read(file))[0].status,'run');await appendFile(file,'\n');assert.equal((await reader.read(file))[0].status,'done');await writeFile(file,lines({...entry,id:'new'}));assert.equal((await reader.read(file))[0].id,'new');});
+test('超出读取块的清单行可跨块完成，坏行不会阻塞后续任务', async t => {
+    const { home, entry } = await fixture(), file = path.join(home, 'runs.jsonl'), reader = new RegistryReader();
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const title = '演示'.repeat(400000);
+    await writeFile(file, JSON.stringify({ ...entry, title }));
+    assert.equal((await reader.read(file)).length, 0);
+    await appendFile(file, '\n' + title + '\n' + lines({ ...entry, id: 'next' }));
+    const rows = await reader.read(file);
+    assert.deepEqual(rows.map(r => r.id), [entry.id, 'next']);
+    assert.equal(rows[0].title, title);
+});
+test('监控停止操作向平台传递最后核对的进程身份，身份变化时不写停止记录', async t => {
+    const { home } = await fixture();
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const registry = new Registry(home, path.join(home, 'monitor'), {
+        processes: async () => [ps], open: async () => {},
+        killTree: async (identity, started) => {
+            assert.deepEqual(identity, ps);
+            assert.equal(started, 100000);
+            throw Error('进程身份已经变化');
+        }
+    }, () => {}, () => {}, e => { throw e; });
+    try {
+        await registry.start();
+        await assert.rejects(registry.stop('sample'), /进程身份已经变化/);
+        assert.doesNotMatch(await readFile(registry.file, 'utf8'), /interrupted/);
+    } finally { await registry.close(); }
+});
 test('事件尾页、增量半行与前向翻页按字节限制，未知事件忽略',async()=>{const {task}=await fixture();const make=(seq:number)=>({v:1,seq,at:seq,kind:'say',text:'中文'.repeat(60)});const source=Array.from({length:9000},(_,i)=>make(i+1));await writeFile(task.events!,lines(...source));const page=await readEvents(task);assert.ok(page.cursor.start>0);assert.ok(page.cursor.end-page.cursor.start<=PAGE_BYTES);assert.equal(page.events.at(-1)?.seq,9000);const before=await readEvents(task,page.cursor,true);assert.ok(before.events.length>0);assert.ok(before.events.at(-1)!.seq<page.events[0].seq);assert.equal(before.cursor.end,page.cursor.end);const next=make(9001);await appendFile(task.events!,JSON.stringify(next));assert.equal((await readEvents(task,page.cursor)).events.length,0);await appendFile(task.events!,'\n'+lines({v:1,seq:9002,at:0,kind:'future'}));const update=await readEvents(task,page.cursor);assert.equal(update.events.length,1);assert.equal(update.events[0].text,next.text);await writeFile(task.events!,lines(make(1)));assert.equal((await readEvents(task,update.cursor)).reset,true);});
 test('旧进度解析包括错误、计划、命令失败与统一文件事件；不读取原始 log',async()=>{assert.equal(parseEvent('[12:00:00] 错误：失败',0,true)?.kind,'error');assert.equal(parseEvent('[12:00:00] 出错：失败',0,true)?.kind,'error');assert.deepEqual(parseEvent('[12:00:00] 计划：[x] 第一步 [ ] 第二步',0,true)?.items,[{text:'第一步',done:true},{text:'第二步',done:false}]);assert.equal(parseEvent('[12:00:00]   命令失败（exit 1）：npm test',0,true)?.exit,1);assert.equal(parseEvent('[12:00:00] 新增文件：src/demo.ts',0,true)?.files?.[0].kind,'add');const {task}=await fixture();task.raw=task.progress.replace('.progress.log','.log');await writeFile(task.raw,'private raw');await writeFile(task.progress,'[12:00:00] 说：进度\n');assert.equal((await readEvents(task)).events[0].text,'进度');});
 test('提交号与安全 Markdown，只允许 http(s) 链接，无 HTML 执行',()=>{assert.equal(commitFrom('`123456` `4f2a9c1` `b81e0d2`'),'4f2a9c1');assert.equal(commitFrom('`1234567890123`'),undefined);const html=markdown('# 汇报\n<script>alert(1)</script>\n[bad](javascript:alert)\n[ok](https://example.org/)\n## TODO(design) 1 条\n- 待定\n## 推断清单\n1. 一项\n```html\n<img src=x onerror=alert(1)>\n```');assert.ok(!html.includes('<script>'));assert.ok(!html.includes('<img'));assert.ok(!html.includes('href="javascript:'));assert.ok(html.includes('href="https://example.org/"'));assert.equal((html.match(/class="hl warn"/g)??[]).length,2);});

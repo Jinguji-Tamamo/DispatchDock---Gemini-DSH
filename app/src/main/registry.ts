@@ -54,6 +54,8 @@ export function mergeLine(tasks: Map<string, Task>, line: string, deleted?: Set<
             for (const key of ['raw', 'events', 'sandbox', 'agent', 'agentVersion'] as const)
                 if (typeof e[key] === 'string')
                     t[key] = e[key];
+            for (const key of ['search', 'networkAccess'] as const)
+                if (e[key] === true) t[key] = true;
             if (e.dispatcher && typeof e.dispatcher.host === 'string')
                 t.dispatcher = { host: e.dispatcher.host, session: typeof e.dispatcher.session === 'string' ? e.dispatcher.session : null };
             t.managed = e.managed === true;
@@ -109,15 +111,23 @@ export class RegistryReader {
                 this.identity = identity;
             }
             // 每次只保留尾部未完成的偏移，不缓存已读清单文本。
-            while (this.offset < s.size) {
-                const b = Buffer.alloc(Math.min(2 * 1024 * 1024, s.size - this.offset));
-                await h.read(b, 0, b.length, this.offset);
-                const end = b.lastIndexOf(10) + 1;
-                if (!end)
-                    break;
-                for (const line of b.subarray(0, end).toString('utf8').split('\n'))
-                    mergeLine(this.rows, line, this.deleted);
-                this.offset += end;
+            let pos = this.offset, fragments: Buffer[] = [];
+            while (pos < s.size) {
+                const b = Buffer.alloc(Math.min(2 * 1024 * 1024, s.size - pos));
+                const { bytesRead } = await h.read(b, 0, b.length, pos);
+                if (!bytesRead) break;
+                const chunk = b.subarray(0, bytesRead);
+                let from = 0;
+                for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10, from)) {
+                    const part = chunk.subarray(from, end);
+                    const line = fragments.length ? Buffer.concat([...fragments, part]) : part;
+                    mergeLine(this.rows, line.toString('utf8'), this.deleted);
+                    fragments = [];
+                    from = end + 1;
+                    this.offset = pos + from;
+                }
+                if (from < chunk.length) fragments.push(chunk.subarray(from));
+                pos += bytesRead;
             }
             return [...this.rows.values()].filter(t => !this.deleted.has(t.id)).map(t => ({ ...t }));
         }
@@ -363,9 +373,10 @@ export class Registry {
             if (!t || t.imported || t.status !== 'run' || !t.pid)
                 throw Error(c.changed);
             const ps = await this.platform.processes([t.pid]);
-            if (!dispatchMatches(ps.find(p => p.pid === t.pid), t.started))
+            const identity = ps.find(p => p.pid === t.pid);
+            if (!identity || !dispatchMatches(identity, t.started))
                 throw Error(c.changed);
-            await this.platform.killTree(t.pid);
+            await this.platform.killTree(identity, t.started);
             const after = await this.platform.processes([t.pid]);
             if (after.some(p => ps.some(old => old.pid === p.pid && old.created === p.created)))
                 throw Error(c.changed);

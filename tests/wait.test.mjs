@@ -95,8 +95,10 @@ test('真实派发入口使用假 agent：重新等待的失败输出与原派�
 else { console.log(JSON.stringify({type:'error',message:'模拟失败原因'})); process.exitCode=7; }`);
   Object.assign(f.env, { CODEX_DISPATCH_TEST_AGENT: agent, CODEX_NO_WATCH: '1' });
   fs.writeFileSync(join(f.home, 'config.json'), '{"v":1}');
-  const dispatched = await f.launch(['隔离任务', '--name', '中文任务']).done;
+  const dispatched = await f.launch(['隔离任务', '--name', '中文任务', '--search', '--network-access']).done;
+  const before = fs.readFileSync(f.file);
   const waited = await f.launch().done;
+  assert.deepEqual(fs.readFileSync(f.file), before);
   assert.equal(dispatched.code, 7, dispatched.stderr); assert.equal(waited.code, dispatched.code);
   assert.match(dispatched.stdout, /出错：模拟失败原因/);
   assert.equal(waited.stdout.split('\n').slice(1).join('\n'), dispatched.stdout.slice(dispatched.stdout.indexOf('出错：')));

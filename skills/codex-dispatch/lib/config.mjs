@@ -48,6 +48,12 @@ export function resolveSettings(config, opts = {}, env = {}) {
     settings[key] = value == null ? defaults[key] : value;
     sources[key] = option != null ? '命令行' : fromEnv != null ? `环境变量 ${envName}` : fromFile !== undefined ? 'config.json' : '内置默认';
   }
+  // 两个权限只接受本次派发的开关，不进入默认配置或环境变量。
+  if (opts.search === true) settings.search = true;
+  if (opts['network-access'] === true) {
+    if (settings.sandbox !== 'workspace-write') throw new Error('--network-access 仅适用于 workspace-write 沙箱，请检查本次 --sandbox 或派发默认配置');
+    settings.networkAccess = true;
+  }
   return { settings, sources };
 }
 export function loadConfig(home, opts = {}, env = process.env) {

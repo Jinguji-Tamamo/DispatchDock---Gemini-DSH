@@ -10,11 +10,18 @@ export interface ProcessInfo {
 }
 export interface Platform {
     processes(pids: number[]): Promise<ProcessInfo[]>;
-    killTree(pid: number): Promise<void>;
+    killTree(identity: ProcessInfo, started: number): Promise<void>;
     open(file: string): Promise<void>;
 }
 const run = promisify(execFile);
 export function dispatchMatches(p: ProcessInfo | undefined, started: number) { return !!p && ['node', 'node.exe'].includes(p.name.toLowerCase()) && /(?:^|[\\/\s"])codex-task\.mjs(?:["\s]|$)/i.test(p.command) && p.created <= started && started - p.created < 60000; }
+function stopVerifiedTree(platform: NodeJS.Platform) {
+    return async (identity: ProcessInfo, started: number) => {
+        if (!dispatchMatches(identity, started)) throw Error('Invalid process identity');
+        // 将确认时的创建时间传到进程树快照检查，避免仅按可能已复用的 PID 停止任务。
+        await killProcessTree(identity.pid, { platform, expectedCreated: identity.created });
+    };
+}
 export function windowsPlatform(openFile: (file: string) => Promise<string>): Platform {
     return {
         async processes(pids) {
@@ -28,21 +35,18 @@ export function windowsPlatform(openFile: (file: string) => Promise<string>): Pl
             const value = JSON.parse(stdout.trim() || '[]');
             return (Array.isArray(value) ? value : [value]).map(p => ({ ...p, command: p.command ?? '' }));
         },
-        async killTree(pid) { if (!Number.isSafeInteger(pid) || pid <= 0)
-            throw Error('Invalid PID'); await run('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 15000 }); },
+        killTree: stopVerifiedTree('win32'),
         async open(file) { const error = await openFile(file); if (error)
             throw Error(error); },
     };
 }
 
 export function macosPlatform(openFile: (file: string) => Promise<string>): Platform {
-    const identities = new Map<number, ProcessInfo>();
     return {
         async processes(pids) {
             if (!pids.length) return [];
             if (pids.some(pid => !Number.isSafeInteger(pid) || pid <= 0)) throw Error('Invalid PID');
             const requested = [...new Set(pids)];
-            for (const pid of requested) identities.delete(pid);
             const snapshot = await processList(undefined, 'darwin');
             // args 中带空格的可执行路径没有可靠的引号，单独读取 comm 核对 Node 身份。
             let stdout: string;
@@ -58,20 +62,12 @@ export function macosPlatform(openFile: (file: string) => Promise<string>): Plat
                 const match = line.trim().match(/^(\d+)\s+(.+)$/);
                 return match ? [[+match[1], posix.basename(match[2])] as const] : [];
             }));
-            const result = snapshot.flatMap(p => {
+            return snapshot.flatMap(p => {
                 const name = names.get(p.pid);
                 return name && requested.includes(p.pid) && Number.isFinite(p.created) ? [{ pid: p.pid, name, command: p.command, created: p.created }] : [];
             });
-            for (const p of result) identities.set(p.pid, p);
-            return result;
         },
-        async killTree(pid) {
-            const known = identities.get(pid);
-            if (!known || !dispatchMatches(known, known.created)) throw Error('Invalid process identity');
-            // 再次核对创建时间后才发送信号，避免进程退出后 PID 被其他进程复用。
-            await killProcessTree(pid, { platform: 'darwin', expectedCreated: known.created });
-            identities.delete(pid);
-        },
+        killTree: stopVerifiedTree('darwin'),
         async open(file) { const error = await openFile(file); if (error) throw Error(error); },
     };
 }

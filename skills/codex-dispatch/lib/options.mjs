@@ -9,12 +9,13 @@ export function parseArgs(args) {
   for (let k = 0; k < args.length; k++) {
     const a = args[k];
     if (a === '--') { positional.push(...args.slice(k + 1)); break; }
+    if (a === '--search' || a === '--network-access') { opts[a.slice(2)] = true; continue; }
     if (a.startsWith('--')) {
       if (!names.includes(a.slice(2)) || !args[k + 1] || args[k + 1].startsWith('--')) throw new Error(`参数无效或缺少值：${a}`);
       opts[a.slice(2)] = args[++k];
     } else positional.push(a);
   }
-  if (!positional[0]) throw new Error(`用法：node codex-task.mjs <任务说明文件 | "任务文字"> ["补充说明"] [--role <角色文档名>] [--name <记录名>] [--host <${validHosts.join('|')}>]`);
+  if (!positional[0] || positional.length > 2) throw new Error(`用法：node codex-task.mjs <任务说明文件 | "任务文字"> ["补充说明"] [--role <角色文档名>] [--name <记录名>] [--host <${validHosts.join('|')}>] [--search] [--network-access]`);
   if (opts.host && !validHosts.includes(opts.host)) throw new Error(`无效的派活方：${opts.host}`);
   return { opts, task: positional[0], extra: positional[1] ?? '' };
 }

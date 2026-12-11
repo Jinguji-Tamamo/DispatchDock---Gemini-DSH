@@ -36,6 +36,9 @@ jobs:
           key: dispatchdock-misans-v4.003-5daf8d5447bfd423cfdec94a0e07c53b205892223ccc6ea21b7b8a37248b44d9
       - name: Build Windows installer (.exe)
         run: npm run dist -- --win --x64
+      - name: Smoke-test packaged Windows app before release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
+        run: npm run verify:packaged
       - name: Pack skills archive
         run: npm run pack:skills
       - uses: actions/upload-artifact@v7
@@ -53,28 +56,17 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - uses: actions/download-artifact@v8
         with:
           name: DispatchDock-win-x64
           path: release
-      - name: Publish Windows installer and skills archive to GitHub Release
+      - name: Publish verified builds to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          files=(release/DispatchDock-Setup-*-x64.exe release/dispatchdock-skills-*.zip)
-          if [ "${#files[@]}" -lt 2 ]; then
-            echo "Expected both Windows .exe installer and skills .zip archive." >&2
-            ls -la release
-            exit 1
-          fi
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
-          else
-            gh release create "$RELEASE_TAG" "${files[@]}" \
-              --title "DispatchDock $RELEASE_TAG (Antigravity & DeepSeek Harness)" \
-              --notes "Windows x64 安装包（\`.exe\`）与独立技能包（\`.zip\`）：支持从 Antigravity、DeepSeek Harness Desktop（及 Claude Code / Devin）向 Codex CLI 派发任务，包含自定义应用图标。"
-          fi
+        run: node tools/publish-release.mjs

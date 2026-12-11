@@ -151,6 +151,51 @@ test('配置缺失和解析失败只提示一次，继续完成任务', t => {
   }
 });
 
+test('两种联网开关只对当前派发生效，组合使用、单独使用以及不传都保留正确的沙箱', t => {
+  const s = setup(t);
+  s.config({ v: 1, agents: { codex: { search: true, networkAccess: true } } });
+  const file = path.join(s.home, 'config.json'), before = fs.readFileSync(file);
+  const env = { CODEX_SEARCH: 'true', CODEX_NETWORK_ACCESS: 'true' };
+  for (const [search, networkAccess] of [[true, true], [true, false], [false, true], [false, false]]) {
+    const sandbox = networkAccess ? 'workspace-write' : 'read-only';
+    const flags = ['--sandbox', sandbox];
+    if (search) flags.push('--search');
+    if (networkAccess) flags.push('--network-access');
+    const result = s.invoke(flags, env);
+    assert.equal(result.status, 0, result.stderr);
+    const start = jsonl(path.join(s.home, 'runs.jsonl')).filter(r => r.event === 'start').at(-1);
+    assert.equal(start.search, search || undefined);
+    assert.equal(start.networkAccess, networkAccess || undefined);
+    const { args } = JSON.parse(fs.readFileSync(s.env.FAKE_ECHO, 'utf8'));
+    assert.deepEqual(args, ['exec', '--json', '-C', fs.realpathSync(s.root), '-s', sandbox,
+      ...(search ? ['-c', 'web_search="live"'] : []),
+      ...(networkAccess ? ['-c', 'sandbox_workspace_write.network_access=true'] : []),
+      '-o', start.report, '-']);
+    assert.deepEqual(fs.readFileSync(file), before);
+  }
+});
+
+test('沙箱联网不覆盖来自参数、环境或配置文件的沙箱模式，不生成失败任务的文件', t => {
+  const s = setup(t);
+  s.config({ v: 1, agents: { codex: { sandbox: 'read-only' } } });
+  for (const [args, env] of [[[], {}], [[], { CODEX_SANDBOX: 'danger-full-access' }], [['--sandbox', 'read-only'], { CODEX_SANDBOX: 'workspace-write' }]]) {
+    const result = s.invoke(['--network-access', ...args], env);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /--network-access.*workspace-write/);
+    for (const file of [s.env.FAKE_ECHO, path.join(s.root, '.codex-runs'), path.join(s.home, 'runs.jsonl')]) assert.equal(fs.existsSync(file), false);
+  }
+  assert.equal(s.invoke(['--sandbox', 'workspace-write', '--network-access']).status, 0);
+});
+
+test('任务开关不吞掉任务或补充说明，-- 后的同名文字不获得权限', () => {
+  assert.deepEqual(parseArgs(['--network-access', '任务', '--search', '补充说明']), {
+    opts: { 'network-access': true, search: true }, task: '任务', extra: '补充说明',
+  });
+  assert.deepEqual(parseArgs(['--', '--search', '--network-access']), { opts: {}, task: '--search', extra: '--network-access' });
+  for (const arg of ['--search=false', '--network-access=true', '--network']) assert.throws(() => parseArgs(['任务', arg]));
+  assert.throws(() => parseArgs(['任务', '补充说明', '--search', '多余参数']));
+});
+
 test('公共目录隔离及 Windows / XDG 回退', t => {
   const s = setup(t);
   assert.equal(homeDirectory({ CODEX_DISPATCH_HOME: s.home, APPDATA: s.root }, 'win32'), s.home);

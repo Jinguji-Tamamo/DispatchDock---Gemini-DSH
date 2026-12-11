@@ -112,10 +112,12 @@ for (const kind of ['outside','modified','node']) test(`托管拒绝 ${kind}：�
 });
 
 test('五秒超时：收回请求并直接运行', async t => {
-  const f = await fixture(t), before = Date.now(), waiter = f.launch();
+  const f = await fixture(t), before = Date.now(), waiter = f.launch(f.script, ['隔离任务', '--network-access']);
   const result = await waiter.done;
   assert.equal(result.code, 0, result.stderr); assert.ok(Date.now() - before >= 5000); assert.ok(Date.now() - before < 9000);
   assert.match(result.stdout, /没有接手（超时）/); assert.equal(rows(f.home)[0].pid, waiter.pid);
+  const { args } = json(path.join(f.base, 'echo.json'));
+  assert.ok(args.includes('sandbox_workspace_write.network_access=true')); assert.ok(!args.includes('web_search="live"'));
   assert.ok(fs.readdirSync(path.join(f.home, 'managed')).some(s => s.endsWith('.withdrawn.json')));
   await f.service(); await until(() => !fs.readdirSync(path.join(f.home, 'managed')).length);
 });
@@ -251,6 +253,22 @@ for (const executorFirst of [true, false]) test(`执行者与收回竞争：执�
   assert.equal(fs.existsSync(claimed.replace('.claimed.json', '.running.json')), executorFirst);
 });
 
+test('执行者取得运行权后在登记前退出：等待有界、退出失败且不重复派发', { timeout: 7000 }, async t => {
+  const f = await fixture(t), role = path.join(f.repo, 'role.md');
+  fs.writeFileSync(role, '# 角色：隔离测试');
+  const waiter = f.launch(f.script, ['隔离任务', '--role', 'role.md', '--name', '启动失败'], { CODEX_DISPATCH_TEST_START_TIMEOUT_MS: '500' });
+  const file = await requestFrom(f), claimed = file.replace('.request.json', '.claimed.json');
+  fs.renameSync(file, claimed);
+  fs.unlinkSync(role);
+  const executor = await f.launch(f.script, ['--run-request', claimed]).done;
+  assert.equal(executor.code, 2); assert.match(executor.stderr, /找不到角色文档/);
+  assert.equal(fs.existsSync(claimed.replace('.claimed.json', '.running.json')), true);
+  const result = await waiter.done;
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(result.stdout, /未登记启动.*不会重复派发/); assert.doesNotMatch(result.stdout, /改为直接运行/);
+  assert.equal(rows(f.home).length, 0); assert.equal(fs.existsSync(path.join(f.base, 'echo.json')), false);
+});
+
 test('认领后收到拒绝立即回退，不等启动兜底期限', async t => {
   const f = await fixture(t), waiter = f.launch();
   const file = await requestFrom(f), claimed = file.replace('.request.json', '.claimed.json');
@@ -287,11 +305,18 @@ process.send('ready');process.once('message',async file=>{process.disconnect();p
 });
 
 test('执行者使用请求快照：认领前更改默认配置，不影响本次参数与指定 agent', async t => {
-  const f = await fixture(t), waiter = f.launch(f.script, ['隔离任务','--model','snapshot-model']);
-  await until(() => fs.existsSync(path.join(f.home, 'managed')) && fs.readdirSync(path.join(f.home, 'managed')).some(s => s.endsWith('.request.json')));
+  const f = await fixture(t), waiter = f.launch(f.script, ['隔离任务','--model','snapshot-model','--network-access','--search']);
+  const request = json(await requestFrom(f));
+  assert.equal(request.settings.search, true); assert.equal(request.settings.networkAccess, true);
+  for (const change of [{ search: 'false' }, { networkAccess: 1 }, { sandbox: 'read-only' }]) {
+    assert.equal(validRequest({ ...request, settings: { ...request.settings, ...change } }), false);
+  }
   fs.writeFileSync(f.configFile, JSON.stringify({v:1,managed:false,agents:{codex:{path:path.join(f.base,'missing-agent.exe'),model:'changed-model',sandbox:'read-only'}}}));
   await f.service(); assert.equal((await waiter.done).code,0);
   const start = rows(f.home)[0]; assert.equal(start.model,'snapshot-model'); assert.equal(start.sandbox,'workspace-write'); assert.equal(start.managed,true);
+  assert.equal(start.search, true); assert.equal(start.networkAccess, true);
+  const { args } = json(path.join(f.base,'echo.json'));
+  assert.ok(args.includes('web_search="live"')); assert.ok(args.includes('sandbox_workspace_write.network_access=true'));
 });
 
 test('角色文件消失时拒绝请求，不产生托管执行记录', async t => {

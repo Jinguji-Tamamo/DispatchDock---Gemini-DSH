@@ -36,6 +36,8 @@ export function validRequest(r) {
     && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(r.name)
     && object(r.args) && typeof r.args.task === 'string' && !!r.args.task && typeof r.args.extra === 'string' && nullable(r.args.role) && nullable(r.args.spec)
     && object(r.settings) && ['model','effort','tier','path'].every(k => nullable(r.settings[k])) && typeof r.settings.sandbox === 'string'
+    && ['search','networkAccess'].every(k => r.settings[k] === undefined || typeof r.settings[k] === 'boolean')
+    && (r.settings.networkAccess !== true || r.settings.sandbox === 'workspace-write')
     && (r.settings.path === null || isAbsolute(r.settings.path))
     && object(r.dispatcher) && ['antigravity','deepseek-harness','claude-code','devin','unknown'].includes(r.dispatcher.host) && nullable(r.dispatcher.session)
     && object(r.env) && Object.entries(r.env).every(([key,value]) => environmentKeys.includes(key) && typeof value === 'string' && !value.includes('\0'));
@@ -79,7 +81,7 @@ export async function handoff(home, request, announce, { timeout = 5000, startTi
   mkdirSync(dir, { recursive: true });
   writeFileSync(base + '.tmp', JSON.stringify(request), { flag: 'wx', mode: 0o600 });
   renameSync(base + '.tmp', base + '.request.json');
-  let started = false, accepted = false, startDeadline = Infinity;
+  let started = false, accepted = false, sawRunning = false, startDeadline = Infinity;
   const terminal = terminalReader(home, request.id, () => { started = true; }), deadline = Date.now() + timeout;
   while (true) {
     // 拒绝先于认领判断；认领者完成 reason 原子写入后才回退。
@@ -87,14 +89,22 @@ export async function handoff(home, request, announce, { timeout = 5000, startTi
       const rejected = JSON.parse(readFileSync(base + '.rejected.json', 'utf8'));
       if (typeof rejected.reason === 'string') return { reason: rejected.reason };
     }
+    const running = !started && existsSync(base + '.running.json');
     const ended = terminal();
-    if (!accepted && (existsSync(base + '.claimed.json') || existsSync(base + '.running.json') || started || ended)) {
+    if (!accepted && (existsSync(base + '.claimed.json') || running || started || ended)) {
       accepted = true; startDeadline = Date.now() + startTimeout; announce(managedMessage(request.app));
     }
+    // 执行者可能在认领期限的最后一刻才启动，单独给它完整的登记时间。
+    if (running && !sawRunning) { sawRunning = true; startDeadline = Date.now() + startTimeout; }
     if (accepted && ended) return { exit: ended.event === 'end' ? ended.exit ?? 1 : 1 };
     if (accepted && !started && Date.now() >= startDeadline) {
+      if (sawRunning) {
+        // 执行权已经转移。即使登记失败也不能再次派发同一任务。
+        announce(`托管：执行者已接手但未登记启动，已停止等待，不会重复派发。可稍后用 --wait "${request.name}" 查询结果。`);
+        return { exit: 1 };
+      }
       try { renameSync(base + '.claimed.json', base + '.withdrawn.json'); return { reason: '软件没有启动任务' }; }
-      catch (error) { if (error.code !== 'ENOENT') throw error; /* 执行者或拒绝者已经接手，继续等待。 */ }
+      catch (error) { if (error.code !== 'ENOENT') throw error; /* 等待执行者或拒绝者发布状态。 */ }
     }
     if (!accepted && Date.now() >= deadline) {
       try { renameSync(base + '.request.json', base + '.withdrawn.json'); return { reason: '超时' }; }

@@ -39,7 +39,9 @@ export async function run({ adapter, scriptPath, args = process.argv.slice(2), e
   const details = taskDetails(root, parsed);
   const dryRun = !request && !!env.CODEX_DRY_RUN;
   const started = Date.now();
-  // dry-run 在读取配置、检测 agent、创建目录之前返回。
+  const home = homeDirectory(env);
+  // 先校验权限组合，避免无效任务留下记录；dry-run 不读配置、不创建目录。
+  const loaded = dryRun || request ? null : loadConfig(home, parsed.opts, env);
   const paths = request ? existingPaths(root, request.name) : recordPaths(root, details.name, progressHeader(details.title, details.role?.name, started), dryRun);
   const id = request?.id ?? `${paths.name}-${started}-${process.pid}`;
   const prompt = [details.prompt, windowsPythonInstructions(id)].filter(Boolean).join('\n');
@@ -48,9 +50,8 @@ export async function run({ adapter, scriptPath, args = process.argv.slice(2), e
     return 0;
   }
   console.log(`记录名：${paths.name}\n进度：${paths.progress}`);
-  const home = homeDirectory(env);
   const registry = registryWriter(home);
-  const { settings, warning, config } = request ? { settings: { ...request.settings, watchWindow: 'never' }, warning: null, config: {} } : loadConfig(home, parsed.opts, env);
+  const { settings, warning, config } = request ? { settings: { ...request.settings, watchWindow: 'never' }, warning: null, config: {} } : loaded;
   writeFileSync(paths.raw, '');
   writeFileSync(paths.events, '');
   const interactive = !!process.stdout.isTTY;
@@ -67,7 +68,7 @@ export async function run({ adapter, scriptPath, args = process.argv.slice(2), e
     const announce = text => { if (text === managedMessage(app)) console.log(text); else { progress(text); if (!interactive) console.log(text); } };
     const result = await handoff(home, { v: 1, id, app, at: started, script: scriptPath, node: process.execPath, repo: root, name: paths.name,
       args: { task: parsed.task, extra: parsed.extra, role: parsed.opts.role ?? null, spec: details.spec },
-      settings: Object.fromEntries(['model','effort','tier','sandbox','path'].map(key => [key, settings[key]])), dispatcher: source, env: managedEnvironment(env) }, announce,
+      settings: Object.fromEntries(['model','effort','tier','sandbox','path','search','networkAccess'].map(key => [key, settings[key]])), dispatcher: source, env: managedEnvironment(env) }, announce,
       { startTimeout: Number(env.CODEX_DISPATCH_TEST_START_TIMEOUT_MS) > 0 ? Number(env.CODEX_DISPATCH_TEST_START_TIMEOUT_MS) : 15000 });
     if ('exit' in result) {
       return printCompletion(result.exit, paths);
@@ -79,6 +80,7 @@ export async function run({ adapter, scriptPath, args = process.argv.slice(2), e
     title: details.title, role: details.role?.name ?? null, pid: process.pid, started,
     progress: paths.progress, report: paths.report, raw: paths.raw, model: settings.model, effort: settings.effort, tier: settings.tier,
     agent: adapter.id, agentVersion: detection.version, sandbox: settings.sandbox, events: paths.events,
+    search: settings.search || undefined, networkAccess: settings.networkAccess || undefined,
     dispatcher: source, ...(request ? { managed: true } : {}),
   });
   let seq = 0, lastSay = null;

@@ -204,7 +204,10 @@ function renderTab() {
     }
     else {
         const row = (key: string, value: unknown, open?: string) => `<div class="r"><span class="k">${key}</span><span class="v mono">${esc(value)}</span>${open ? `<button class="btn sm quiet" data-open="${open}">${c.open}</button>` : ''}</div>`;
-        body.innerHTML = `<div class="rows">${[[c.record, t.name], [c.spec, t.spec ?? c.direct, t.spec ? 'spec' : undefined], [c.role, t.role ?? c.noRole], [c.dispatcher, host(t)], [c.agent, t.agentVersion ?? 'Codex CLI'], [c.model, t.model ?? c.followCodex], [c.effort, t.effort ?? c.followCodex], [c.tier, t.tier ?? c.followCodex], [c.managed, t.managed?c.yes:c.no], [c.sandbox, t.sandbox ?? '—'], [c.repo, t.repo, 'repo']].map(([k, v, o]) => row(k!, v, o)).join('')}</div><div class="sec-t">${c.records}</div><div class="rows">${[[c.progress, 'progress'], [c.events, 'events'], [c.raw, 'raw']].map(([label, key]) => row(label, t[key as 'progress'] ?? '—', t[key as 'progress'] ? key : undefined)).join('')}</div>`;
+        const networkRows = [];
+        if (t.search) networkRows.push([c.webSearch, c.enabledForTask]);
+        if (t.networkAccess) networkRows.push([c.sandboxNetwork, c.enabledForTask]);
+        body.innerHTML = `<div class="rows">${[[c.record, t.name], [c.spec, t.spec ?? c.direct, t.spec ? 'spec' : undefined], [c.role, t.role ?? c.noRole], [c.dispatcher, host(t)], [c.agent, t.agentVersion ?? 'Codex CLI'], [c.model, t.model ?? c.followCodex], [c.effort, t.effort ?? c.followCodex], [c.tier, t.tier ?? c.followCodex], [c.managed, t.managed?c.yes:c.no], [c.sandbox, t.sandbox ?? '—'], ...networkRows, [c.repo, t.repo, 'repo']].map(([k, v, o]) => row(k!, v, o)).join('')}</div><div class="sec-t">${c.records}</div><div class="rows">${[[c.progress, 'progress'], [c.events, 'events'], [c.raw, 'raw']].map(([label, key]) => row(label, t[key as 'progress'] ?? '—', t[key as 'progress'] ? key : undefined)).join('')}</div>`;
     }
     if (tab !== 'flow') {
         const compact = root.querySelector<HTMLButtonElement>('[data-plan-top]')!;

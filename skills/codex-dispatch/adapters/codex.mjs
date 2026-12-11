@@ -93,6 +93,9 @@ export const codex = {
     if (settings.effort != null) args.push('-c', `model_reasoning_effort=${JSON.stringify(settings.effort)}`);
     if (settings.tier != null) args.push('-c', `service_tier=${JSON.stringify(settings.tier)}`);
     if (settings.sandbox != null) args.push('-s', settings.sandbox);
+    // exec 接受配置覆盖；交互入口的 --search 不能放在 exec 后。
+    if (settings.search === true) args.push('-c', 'web_search="live"');
+    if (settings.networkAccess === true) args.push('-c', 'sandbox_workspace_write.network_access=true');
     args.push('-o', report, '-');
     return { executable: launcher.executable, args, stdin: prompt };
   },

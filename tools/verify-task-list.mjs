@@ -30,6 +30,7 @@ try {
             status: i === 0 ? 'run' : i % 3 ? 'done' : 'fail',
             started: Date.now() - 86400000 * 3 - i * 1000, last: '合成进展',
             progress: '/demo/progress', report: '/demo/report', pid: 0,
+            ...(i === 0 ? { search: true, networkAccess: true } : {}),
             model: null, effort: null, tier: null, role: null, spec: null
         }));
         window.fixture = {tasks: sampleTasks(8), theme: 'dark', version: 'test'};
@@ -46,6 +47,10 @@ try {
     await evaluate(await readFile(baseline || path.join(out, 'renderer.js'), 'utf8'));
     await check('渲染全部合成任务且不把标题当 HTML', `document.querySelectorAll('.trow').length === 8 && !document.querySelector('.trow img')`);
     if (!baseline) {
+        await evaluate(`document.querySelector('[data-task="sample-0"]').click(); document.querySelector('[data-tab=params]').click();`);
+        await check('参数页显示任务显式开启的两种联网权限', `['网页搜索本次开启','沙箱命令联网本次开启'].every(label=>[...document.querySelectorAll('.dbody .r')].some(r=>r.textContent===label))`);
+        await evaluate(`document.querySelector('[data-task="sample-1"]').click(); document.querySelector('[data-tab=params]').click();`);
+        await check('旧记录省略两项联网权限', `!['网页搜索','沙箱命令联网'].some(label=>document.querySelector('.dbody').textContent.includes(label))`);
         await evaluate(`document.querySelector('[data-batch]').click(); document.querySelector('[data-check-all]').click();`);
         await check('全选仅包含已结束任务', `document.querySelector('[data-task="sample-0"]').disabled && document.querySelectorAll('.trow[aria-pressed=true]').length===7`);
         await evaluate(`document.querySelector('[data-delete-selected]').click();`);
