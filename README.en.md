@@ -54,7 +54,7 @@ To delete a single task, open its **More** menu. **Batch select** lets you selec
 - **Tasks**: running tasks stay on top with their latest step and elapsed time. The detail view shows the plan, a progress timeline (expand any command to see its output), the report, changed files and dispatch parameters. You get a system notification when a task ends.
   Search by task title, record name or project path. Space-separated terms must all match and can be combined with project and status filters. Press Esc in the search field to clear it.
 - **Connections**: detects which dispatchers are installed (Antigravity, DeepSeek Harness, Claude Code, Devin), and installs or updates the skills in one click. It backs up first and can roll back. Skills you have modified yourself are never replaced unless you say so.
-- **Settings**: default model, reasoning effort, service tier and sandbox for dispatched work. Leave them unset to follow Codex's own config.
+- **Settings** lets you choose the default model, reasoning effort, service tier and sandbox. The first three follow Codex’s configuration when unset. The sandbox defaults to `workspace-write`.
 - **Managed mode**: when on, DispatchDock starts the dispatched tasks itself. Closing the dispatcher session, or even closing DispatchDock, does not stop them.
 
 ![Settings page with managed mode on](docs/images/settings-dark.png)
@@ -68,8 +68,8 @@ You need:
 
 ### Option 1: the app (recommended)
 
-1. Download the Windows installer (`DispatchDock-Setup-*-x64.exe`) from [Actions → Build Windows installer](https://github.com/Jinguji-Tamamo/DispatchDock---Gemini-DSH/actions/workflows/build-windows.yml) (`DispatchDock-win-x64` artifact) or [Releases](https://github.com/Jinguji-Tamamo/DispatchDock---Gemini-DSH/releases).
-2. The Windows installer is not code-signed, so Windows may show "Windows protected your PC": click "More info", then "Run anyway".
+1. Choose a version on the [Releases page](https://github.com/Jinguji-Tamamo/DispatchDock---Gemini-DSH/releases). On Windows x64, download and run `DispatchDock-Setup-*-x64.exe`. For dispatching without the desktop app, download the standalone skills archive from the same release and follow the instructions below.
+2. The Windows installer is unsigned, so SmartScreen may display “Windows protected your PC.” If you see this warning, check that the installer came from this repository's Releases page before proceeding.
 3. On first launch a short setup detects your dispatchers and Codex, installs the skills and sets defaults. Every step can be skipped and changed later on the Connections and Settings pages.
 
 ### Option 2: skills only
@@ -102,6 +102,19 @@ Host-specific notes:
 
 The model reads the report, checks the commit, and summarizes the results when Codex finishes. For an ongoing "design lead + Codex executes" collaboration, ask it to set up `dual-role-workflow` in your project.
 
+### Network access for one task
+
+Ask the dispatcher to “use web search to check the latest docs and keep the project read-only” or “let this task download its test dependencies.” To run the dispatch script yourself, start in the target repository and substitute your installed skill folder below.
+
+```bash
+node "<skill folder>/codex-task.mjs" "Check the latest official docs and cite the sources" --search --sandbox read-only
+node "<skill folder>/codex-task.mjs" "Download the project's test dependencies and run the tests" --network-access --sandbox workspace-write
+```
+
+`--search` enables Codex's built-in live web search and leaves network permissions for commands unchanged. `--network-access` lets commands such as `pip` or `curl` access the network in the `workspace-write` sandbox. Pass both flags if the task needs both capabilities. Each flag applies to this dispatch only. Omitting a flag preserves the existing behavior.
+
+Open the **Parameters** tab (参数) in the updated app's task detail view to see which flags were explicitly enabled. If you already have an older skill installed, update it on the Connections page or reinstall it from the new skills archive.
+
 ### Temporary Python dependencies on Windows
 
 Tasks use the project's configured environment first. When a task needs temporary test packages, its dispatch prompt includes a task-specific `python-task.mjs` command. The helper asks uv for an installed base Python, installs wheels under `.codex-runs/python-deps/` in a directory specific to the task and interpreter, and runs tests with that interpreter. This avoids virtual environment launchers that can fail with `0xc0000142` in some Windows dispatch sessions. Use the project's installation procedure for dependencies that require source builds.
@@ -127,7 +140,7 @@ The format is specified in [`docs/protocol.md`](docs/protocol.md). New workers c
 
 ## Privacy
 
-Everything stays on your machine. DispatchDock itself makes no network requests and collects no data; only Codex goes online.
+Task records, progress logs and reports are stored locally. DispatchDock does not collect them. Codex communicates with the configured model service, and live web search sends search queries. When sandboxed commands have network access, they can also send data to the services they contact.
 
 ## Development & Building
 
@@ -140,7 +153,7 @@ npm run dist -- --win --x64   # build the Windows x64 installer (.exe)
 npm run pack:skills           # pack the standalone skills archive (.zip)
 ```
 
-Pushing to `main` or triggering the **Build Windows installer** workflow in GitHub Actions automatically verifies tests and builds `DispatchDock-Setup-*-x64.exe` and `dispatchdock-skills-*.zip`.
+Pushes to `main` and manual runs of [Build Windows installer](https://github.com/Jinguji-Tamamo/DispatchDock---Gemini-DSH/actions/workflows/build-windows.yml) make the Windows x64 installer and standalone skills archive available as Actions artifacts. Pushing a `v<version>` tag matching `package.json` publishes both files to the corresponding GitHub Release.
 
 ## Upstream & License
 

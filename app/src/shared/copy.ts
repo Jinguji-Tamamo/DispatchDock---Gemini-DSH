@@ -24,6 +24,7 @@ export const c = {
     stoppedByCommand: '派活方停止了这个任务', stoppedByCommandShort: '派活方停止',
     managed: '托管', yes: '是', no: '否', goSettings: '去设置', managedOn: '托管已开启', managedOff: '托管未开启',
     imported: '导入的旧任务', planNow: '当前',
+    webSearch: '网页搜索', sandboxNetwork: '沙箱命令联网', enabledForTask: '本次开启',
 };
 
 // 以下逐项取自 004 任务说明与界面定稿。

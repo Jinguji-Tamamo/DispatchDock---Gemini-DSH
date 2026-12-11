@@ -50,7 +50,8 @@ export function makeAdapter(executable) {
 ## Codex 启动与配置
 
 - `agents.codex.path` 有值时直接使用，不查 PATH；Node 入口（`.js` / `.mjs` / `.cjs`）用 `process.execPath`，可执行文件直接启动，`.cmd` / `.bat` 按 npm 包装解析；文件不存在或包装不支持则报错。未设置时在 PATH 中查找 `codex.exe` 或 npm `codex.cmd`。标准 npm 包装解析为 Node 入口，用 `process.execPath` 启动；不经过 shell，因此空格和中文参数不会被拆开。未识别的批处理包装明确报错，不猜测脚本语义。
-- 参数：保留任务文字 / 文件、补充说明、`--role`、`--name`；新增 `--host`、`--model`、`--effort`、`--tier`、`--sandbox`、`--watch-window`。优先级为命令行 > 环境变量 > `config.json` > 内置默认。
+- 派发参数包括任务文字或文件、补充说明、`--role`、`--name`、`--host`、`--model`、`--effort`、`--tier`、`--sandbox` 和 `--watch-window`。默认值按命令行、环境变量、`config.json`、内置默认的顺序选择。
+- 单次任务还可传两个无值的开关。`--search` 设置 `settings.search`，适配器向 Codex 传 `-c web_search="live"`。`--network-access` 设置 `settings.networkAccess`，向 Codex 传 `-c sandbox_workspace_write.network_access=true`，要求本次沙箱为 `workspace-write`。两者可组合。没有显式开启的项目不传覆盖参数，全局配置保持原样。
 - `CODEX_DISPATCH_HOME` 优先指定公共目录。模型、强度、档位默认 `null`，沙箱默认 `workspace-write`，窗口默认 `auto`。`CODEX_NO_WATCH` 的非空值沿用旧行为，禁用窗口；显式 `--watch-window` 优先。
 - `CODEX_DRY_RUN` 非空时只打印去重后的记录名和任务指令，不检测 agent，不创建目录或文件。
 - `CODEX_DISPATCH_TEST_AGENT` 仅供测试，指定一个 Node 脚本代替 Codex 入口。正常派发不要设置。自动测试使用临时目录和假进程；`npm run verify` 不访问真实 agent。

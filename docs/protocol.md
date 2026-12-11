@@ -40,7 +40,8 @@
 
 - `interrupted` 的 `signal`：派发脚本收到的信号名（`SIGINT`、`SIGTERM`、`SIGBREAK`、`SIGHUP`）；`stopped-by-app`（在监控软件里停止）；`stopped-by-command`（派发脚本的 `--stop`，见第 9 节）。其他读取方可能写自己的值，读取方不认识的值一律按"中断"处理。
 - `model` / `effort` / `tier` 在没有覆盖、交给干活方自己配置时写 `null`。旧的读取方显示时可能出现空白，这是可以接受的退化。
-- `dispatcher`：`{ "host": "claude-code" | "devin" | "unknown", "session": <宿主会话 ID 或 null> }`。识别顺序：命令行 `--host` > 环境变量 `CLAUDECODE=1`（Claude Code，会话取 `CLAUDE_CODE_SESSION_ID`）> 脚本路径含 `devin`（Devin 的技能目录）> `unknown`。Devin 没有可用的会话 ID 环境变量，`session` 写 null。会话 ID 只写进本机清单，不进任何仓库文件。
+- `start` 可带两个布尔字段。显式传 `--search` 时写 `search: true`，显式传 `--network-access` 时写 `networkAccess: true`。后者仅适用于 `workspace-write`。未指定的字段省略，缺失表示派发时没有请求覆盖，无法据此判断 Codex 的实际联网权限。
+- `dispatcher.host` 可以是 `antigravity`、`deepseek-harness`、`claude-code`、`devin` 或 `unknown`。显式的 `--host` 优先，其次根据宿主环境变量或已知的技能安装路径识别。`dispatcher.session` 保存可用的宿主会话 ID，否则写 `null`。会话 ID 只写进本机清单，不进任何仓库文件。
 
 ## 3. 每个任务的文件
 
@@ -111,6 +112,7 @@
 - `path`（可选，002 起）：干活方可执行文件或 Node 入口的绝对路径。不填就在 `PATH` 里找。给非标准安装（pnpm、scoop 等包装）用。
 - `watchWindow`：`"auto"`（默认：监控软件接管时不弹，否则弹）、`"always"`（忽略接管，总是弹）、`"never"`。不论哪种，派发脚本自己在交互终端里运行时都不弹，因为进度已经直接打印在终端里。
 - 取值优先级，逐个字段比较：命令行参数（`--model`、`--effort`、`--tier`、`--sandbox`、`--watch-window`）> 环境变量（`CODEX_MODEL`、`CODEX_EFFORT`、`CODEX_TIER`、`CODEX_SANDBOX`；`CODEX_NO_WATCH` 非空等于 `never`）> `config.json` > 内置默认。环境变量为空字符串等于没设。
+- `--search` 和 `--network-access` 只由本次派发的命令行指定，不存入默认配置。传入 `--network-access` 时，按上述优先级选出的沙箱必须为 `workspace-write`，否则派发报错。
 - `managed`：托管开关，默认 `false`，见第 7 节。
 - 文件不存在或无效（不是 JSON、`v` 不是 1）时按内置默认处理，在进度里写一行提示，不中断任务。提示文案固定，派活方的技能正文靠 `配置：` 开头识别：
   - 文件不存在：`配置：未找到 config.json，模型、强度、档位跟随 Codex 自己的配置`。这表示"还没做过首次配置"（`docs/requirements.md` 2.2）
@@ -149,7 +151,7 @@
      "env": { "PATH": "…", "CODEX_HOME": "…" } }
    ```
    - 可选字段 `app`：等待者从 `viewer.json` 的 `app` 取的软件名（去首尾空白，最长 40 个字符，超长截断；读不到或不合法用 `DispatchDock`）。执行者写托管提示时用它，没有这个字段就用 `DispatchDock`。下文提示里的 `<软件名>` 都指它。
-   - `settings` 是等待者已经按优先级算好的结果，执行者直接用，不再读环境变量和 `config.json`。
+   - `settings` 是等待者已经按优先级算好的结果，执行者直接用，不再读环境变量和 `config.json`。单次联网覆盖通过可选的 `settings.search` 和 `settings.networkAccess` 传递。显式开启时为 `true`，未指定时省略，与第 2 节的 `start` 记录一致。
    - `env` 只放找到和运行干活方需要的、**不含机密**的变量：`PATH`、`CODEX_HOME`、`HOME`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP`、`TMPDIR`、`SystemRoot`、`ComSpec`、`PATHEXT`、代理变量（`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`）、`OPENAI_BASE_URL`。**密钥、令牌一律不写进请求文件**（例如 `OPENAI_API_KEY`）。执行者的环境 = 软件自己的环境，再用请求里的 `env` 覆盖。
 2. **软件认领**：发现请求后先核对，通过后用**改名**认领：`<id>.request.json` → `<id>.claimed.json`，改名成功才算认领。随后启动执行者：`<node> <script> --run-request <claimed 文件>`。
    - 执行者**脱离软件的进程树**（detached），软件退出也不影响它。执行者不弹进度窗口（软件开着）。
@@ -166,7 +168,8 @@
    - 自己运行时，在进度里写一行：`托管：<软件名> 没有接手（<原因或"超时">），改为直接运行`。
 5. **认领成功后**：
    - 等待者在标准输出打印：`托管：任务已交给 <软件名>，关掉当前会话也不会中断。` 进度文件里的同一行由**执行者**写（等待者可能提前被结束）。（010 之前这句末尾还有"要停止，在 <软件名> 里停。"，已去掉：停止改用第 9 节。）
-   - **兜底**：等待者 15 秒内还没在 `runs.jsonl` 看到这个 `id` 的 `start`，就尝试把 `<id>.claimed.json` 改名为 `<id>.withdrawn.json`。改名成功说明执行者没起来（例如软件在认领后崩溃），等待者自己运行，并写"没有接手"那一行，原因写 `软件没有启动任务`；改名失败说明执行者已经接手，继续等。等待期间看到 `<id>.rejected.json` 也立刻自己运行。
+   - 软件认领后 15 秒内仍未见启动记录，等待者尝试把 `<id>.claimed.json` 改名为 `<id>.withdrawn.json`。改名成功说明执行权已收回，等待者自己运行，原因写 `软件没有启动任务`。收到带原因的 `<id>.rejected.json` 也可以回退。
+   - 一旦观察到 `<id>.running.json`，执行者已经取得执行权。等待者从此时起再给 15 秒登记启动。如果仍未读到 `start` 或结束记录，等待者以退出码 1 停止等待，并提示可以稍后查询。它不会再次派发任务，也不会替执行者写结束记录。正常登记的任务不受这个期限影响。
    - 之后等待者轮询 `runs.jsonl`，读到同一 `id` 的 `end` 后用它的 `exit` 退出，读到 `interrupted` 用 1 退出；打印和非托管时一样的结束行。
    - 等待者被结束，不影响任务。
 6. **停止**：在软件里停（结束执行者的进程树），或运行派发脚本的 `--stop`（第 9 节），两种都行。软件发现执行者进程不在、清单里又没有结束记录时，至少隔 3 秒再读一次清单，仍然没有才按中断处理，避免和 `--stop` 抢着写中断记录。
